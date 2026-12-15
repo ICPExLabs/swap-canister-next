@@ -157,7 +157,7 @@ fn test_swap_business_to_apis() {
     assert_eq!(default.token_deposit(TokenDepositArgs { token: token_ck_usdt_canister_id, from: account(default_identity), deposit_amount_without_fee: nat(800_000_000_000), to: account(default_identity), fee: None, created: None, memo: None }, None).unwrap(), TokenChangedResult::Ok(nat(2)));
     pic.tick(); // 🕰︎
     assert_tokens_balance(default.tokens_balance_of(account(default_identity)).unwrap(), vec![(token_ck_eth_canister_id, nat(2_000_000_000_000_000_000)), (token_ck_usdt_canister_id, nat(800_000_000_000))]);
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(894_427_190_999_915), amount: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(894_427_190_999_915), amount: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)) }));
     pic.tick(); // 🕰︎
     assert_tokens_balance(default.tokens_balance_of(account(default_identity)).unwrap(), vec![(token_ck_eth_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(400_000_000_000)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(894_427_190_999_915))]);
     assert_tokens_balance(  alice.tokens_balance_of(account(  alice_identity)).unwrap(), vec![(token_ck_eth_canister_id, nat(2_000_000_000_000_000_000)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
@@ -178,6 +178,137 @@ fn test_swap_business_to_apis() {
     assert_tokens_balance(  alice.tokens_balance_of(account(  alice_identity)).unwrap(), vec![(token_ck_eth_canister_id, nat(2_000_000_000_000_000_000)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
     assert_tokens_balance(    bob.tokens_balance_of(account(    bob_identity)).unwrap(), vec![(token_ck_eth_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
     assert_tokens_balance(alice.tokens_balance_of(Account { owner: canister_id, subaccount: Some(token_ck_eth_token_ck_usdt_subaccount.clone().into()) }).unwrap(), vec![(token_ck_eth_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(0))]);
+
+    // Reopen the emptied pool, then fully redeem and delete it.
+    assert_liquidity_mint_limits(
+        &default,
+        TokenPairPool { token0: token_ck_eth_canister_id, token1: token_ck_usdt_canister_id, amm: "swap_v2_0.3%".into() },
+        Account { owner: canister_id, subaccount: Some(token_ck_eth_token_ck_usdt_subaccount.into()) },
+        token_ck_eth_token_ck_usdt_dummy_canister_id,
+    );
+}
+
+fn assert_liquidity_mint_limits(
+    admin: &swap::Service<'_>,
+    pool: swap::TokenPairPool,
+    pool_account: swap::Account,
+    lp: Principal,
+) {
+    use swap::*;
+
+    const MIN: u64 = 100_000_000_000;
+    let owner = Account {
+        owner: admin.sender,
+        subaccount: None,
+    };
+    let pair = SwapTokenPair {
+        token: (pool.token0, pool.token1),
+        amm: pool.amm.clone(),
+    };
+    let add = |a: u64, b: u64, min: Option<u64>| {
+        let args = TokenPairLiquidityAddArgs {
+            from: owner.clone(),
+            to: owner.clone(),
+            swap_pair: pair.clone(),
+            amount_desired: (a.into(), b.into()),
+            amount_min: (1u64.into(), 1u64.into()),
+            liquidity_min: min.map(Nat::from),
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        admin.pair_liquidity_add(args, None).unwrap()
+    };
+    let balances = |account: &Account| {
+        [pool.token0, pool.token1, lp].map(|token| admin.token_balance_of(token, account.clone()).unwrap())
+    };
+    let snapshot = || {
+        // Archive progress can change independently of minting. Compare the two chain tips.
+        let TokenBlockResult::Ok(TokenBlockResponse::BlockChain(token)) = admin
+            .config_token_block_chain_query(BlockChainArgs::BlockChainQuery)
+            .unwrap()
+        else {
+            panic!("Expected token chain state");
+        };
+        let SwapBlockResult::Ok(SwapBlockResponse::BlockChain(swap)) = admin
+            .config_swap_block_chain_query(BlockChainArgs::BlockChainQuery)
+            .unwrap()
+        else {
+            panic!("Expected swap chain state");
+        };
+        (
+            balances(&owner),
+            balances(&pool_account),
+            admin.pair_query(pool.clone()).unwrap(),
+            (token.next_block_index, token.latest_block_hash),
+            (swap.next_block_index, swap.latest_block_hash),
+        )
+    };
+    let rejected = |a, b, min, error: &str| {
+        let before = snapshot();
+        assert_eq!(
+            add(a, b, min),
+            TokenPairLiquidityAddResult::Err(BusinessError::Liquidity(error.into()))
+        );
+        assert_eq!(snapshot(), before);
+    };
+
+    let initial = balances(&owner);
+    rejected(MIN - 1, MIN - 1, None, "INITIAL_LIQUIDITY_TOO_SMALL");
+    rejected(MIN, MIN + 1, Some(MIN + 1), "INSUFFICIENT_LIQUIDITY_MINTED");
+    // floor(sqrt(MIN * (MIN + 1))) == MIN. The provider owns all of it.
+    assert_eq!(
+        add(MIN, MIN + 1, Some(MIN)),
+        TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess {
+            amount: (MIN.into(), (MIN + 1).into()),
+            liquidity: MIN.into(),
+        })
+    );
+    assert_eq!(admin.token_balance_of(lp, owner.clone()).unwrap(), Nat::from(MIN));
+
+    // Both inputs are positive, but the second side rounds down to zero shares.
+    rejected(1, 1, None, "INSUFFICIENT_LIQUIDITY_MINTED");
+    rejected(1, 1, Some(0), "INSUFFICIENT_LIQUIDITY_MINTED");
+    rejected(2, 2, Some(2), "INSUFFICIENT_LIQUIDITY_MINTED");
+    assert_eq!(
+        add(2, 2, Some(1)),
+        TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess {
+            amount: (2u64.into(), 2u64.into()),
+            liquidity: 1u64.into(),
+        })
+    );
+
+    let remove = TokenPairLiquidityRemoveArgs {
+        from: owner.clone(),
+        to: owner.clone(),
+        swap_pair: pair,
+        liquidity_without_fee: (MIN + 1).into(),
+        amount_min: ((MIN + 2).into(), (MIN + 3).into()),
+        deadline: None,
+        created: None,
+        memo: None,
+    };
+    assert_eq!(
+        admin.pair_liquidity_remove(remove, None).unwrap(),
+        TokenPairLiquidityRemoveResult::Ok(TokenPairLiquidityRemoveSuccess {
+            amount: ((MIN + 2).into(), (MIN + 3).into()),
+        })
+    );
+    assert_eq!(balances(&owner), initial);
+    assert_eq!(
+        balances(&pool_account),
+        [Nat::default(), Nat::default(), Nat::default()]
+    );
+    let args = TokenPairCreateOrRemoveArgs {
+        pool: pool.clone(),
+        created: None,
+        memo: None,
+    };
+    assert!(matches!(
+        admin.pair_remove(args).unwrap(),
+        TokenPairCreateOrRemoveResult::Ok(_)
+    ));
+    assert_eq!(admin.pair_query(pool).unwrap(), None);
 }
 
 fn deploy_icrc2<'a>(

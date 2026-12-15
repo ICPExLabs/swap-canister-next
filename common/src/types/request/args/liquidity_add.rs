@@ -19,6 +19,8 @@ pub struct TokenPairLiquidityAddArg {
     pub amount_b_desired: Nat,
     pub amount_a_min: Nat,
     pub amount_b_min: Nat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liquidity_min: Option<Nat>,
     pub to: Account,
 }
 

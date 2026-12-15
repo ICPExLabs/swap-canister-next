@@ -39,6 +39,7 @@ impl CheckArgs for TokenPairLiquidityAddArgs {
             amount_b_desired: self.amount_desired.1.clone(),
             amount_a_min: self.amount_min.0.clone(),
             amount_b_min: self.amount_min.1.clone(),
+            liquidity_min: self.liquidity_min.clone(),
             to: self.to,
         };
 

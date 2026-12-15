@@ -545,6 +545,7 @@ pub struct TokenPairLiquidityAddArgs {
     pub created: Option<u64>,
     pub from: Account,
     pub memo: Option<serde_bytes::ByteBuf>,
+    pub liquidity_min: Option<candid::Nat>,
     pub deadline: Option<u64>,
     pub amount_desired: (candid::Nat, candid::Nat),
     pub amount_min: (candid::Nat, candid::Nat),
@@ -783,6 +784,7 @@ pub struct TokenPairLiquidityAddArg {
     pub self_canister: Principal,
     pub from: Account,
     pub amount_b_desired: candid::Nat,
+    pub liquidity_min: Option<candid::Nat>,
     pub amount_a_desired: candid::Nat,
     pub amount_b_min: candid::Nat,
 }

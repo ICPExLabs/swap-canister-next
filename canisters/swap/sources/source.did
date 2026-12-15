@@ -455,6 +455,7 @@ type TokenPairLiquidityAddArg = record {
   self_canister : principal;
   from : Account;
   amount_b_desired : nat;
+  liquidity_min : opt nat;
   amount_a_desired : nat;
   amount_b_min : nat;
 };
@@ -463,6 +464,7 @@ type TokenPairLiquidityAddArgs = record {
   created : opt nat64;
   from : Account;
   memo : opt blob;
+  liquidity_min : opt nat;
   deadline : opt nat64;
   amount_desired : record { nat; nat };
   amount_min : record { nat; nat };

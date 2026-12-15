@@ -164,12 +164,21 @@ fn mint(
     // Calculate increased liquidity
     let _total_supply = _self.lp.get_total_supply();
     let liquidity = if _total_supply == *ZERO {
-        Nat::from((amount0 * amount1).0.sqrt())
+        // Apply the same threshold after a full withdrawal. All shares remain redeemable.
+        let liquidity = Nat::from((amount0 * amount1).0.sqrt());
+        if &liquidity < _self.lp.get_minimum_liquidity() {
+            return Err(BusinessError::Liquidity("INITIAL_LIQUIDITY_TOO_SMALL".into()));
+        }
+        liquidity
     } else {
         let liquidity0 = amount0 * _total_supply.clone() / _reserve0.clone();
         let liquidity1 = amount1 * _total_supply.clone() / _reserve1.clone();
         liquidity0.min(liquidity1)
     };
+
+    if liquidity == *ZERO || guard.arg.arg.liquidity_min.as_ref().is_some_and(|min| &liquidity < min) {
+        return Err(BusinessError::Liquidity("INSUFFICIENT_LIQUIDITY_MINTED".into()));
+    }
 
     // do mint，Mint LP tokens for users
     let arg_to = guard.arg.arg.to;
