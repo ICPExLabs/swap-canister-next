@@ -474,6 +474,8 @@ fn test_swap_business_apis() {
   //assert_tokens_balance(    bob.tokens_balance_of(account(    bob_identity)).unwrap(),                                                                               vec![(token_sns_icx_canister_id, nat(             0)), (token_ck_eth_canister_id, nat(                        0)), (token_ck_usdt_canister_id, nat(              0))]);
     assert_tokens_balance(    bob.tokens_balance_of(account(    bob_identity)).unwrap(),                                                                               vec![(token_sns_icx_canister_id, nat(        18_574)), (token_ck_eth_canister_id, nat(                        0)), (token_ck_usdt_canister_id, nat(              0))]); // +38_574-20_000,
 
+    assert_pool_balances_cover_reserves(&default);
+
     // 🚩 2.6 business pair swap with deposit and withdraw
     assert!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(20_000_000_000_000), amount_out_min: nat(20_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap_err().reject_message.contains("INSUFFICIENT_OUTPUT_AMOUNT: 197_898_643_127")); // 👁︎
     assert!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(2_000_000_000), amount_out_min: nat(20_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap_err().reject_message.contains("INSUFFICIENT_OUTPUT_AMOUNT: 32_448_070_642")); // 👁︎
@@ -651,6 +653,179 @@ fn test_swap_business_apis() {
     assert_eq!(default.schedule_trigger().unwrap(), ());
     assert_eq!(archive_token.sender(default_identity).wallet_balance().unwrap() > nat(INIT_CYCLES as u64), true);
     assert_eq!(archive_swap.sender(default_identity).wallet_balance().unwrap() > nat(INIT_CYCLES as u64), true);
+
+    assert_rejects_system_recipients(&default);
+
+    // The router may still send the intermediate output directly to the next pool.
+    let to = account(bob_identity);
+    let before = default.token_balance_by(token_ck_eth_canister_id, to.clone()).unwrap();
+    let result = default.pair_swap_exact_tokens_for_tokens(TokenPairSwapExactTokensForTokensArgs {
+        from: account(default_identity),
+        to: to.clone(),
+        amount_in: nat(1_000_000),
+        amount_out_min: nat(1),
+        path: vec![
+            SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".into() },
+            SwapTokenPair { token: (token_ck_usdt_canister_id, token_ck_eth_canister_id), amm: "swap_v2_0.3%".into() },
+        ],
+        deadline: None,
+        created: None,
+        memo: None,
+    }, None).unwrap();
+    let TokenPairSwapTokensResult::Ok(success) = result else { panic!("Multi-hop swap failed: {result:?}") };
+    assert_eq!(success.amounts.len(), 3);
+    assert_eq!(default.token_balance_by(token_ck_eth_canister_id, to).unwrap(), before + success.amounts[2].clone());
+    assert_pool_balances_cover_reserves(&default);
+}
+
+fn assert_pool_balances_cover_reserves(service: &swap::Service<'_>) {
+    use swap::*;
+
+    let pools = service.pairs_query_raw().unwrap();
+    assert_eq!(pools.len(), 3);
+    for (_, MarketMaker::SwapV2(pool)) in pools {
+        let account = Account {
+            owner: service.pocket.canister_id,
+            subaccount: Some(pool.subaccount),
+        };
+        assert!(service.token_balance_by(pool.token0, account.clone()).unwrap() >= pool.reserve0);
+        assert!(service.token_balance_by(pool.token1, account).unwrap() >= pool.reserve1);
+    }
+}
+
+fn assert_rejects_system_recipients(service: &swap::Service<'_>) {
+    use swap::*;
+
+    let pools = service.pairs_query_raw().unwrap();
+    let (pair, MarketMaker::SwapV2(pool)) = &pools[0];
+    let swap_pair = SwapTokenPair {
+        token: (pair.token0, pair.token1),
+        amm: pair.amm.clone(),
+    };
+    let from = Account {
+        owner: service.sender,
+        subaccount: None,
+    };
+    let balances = |account: &Account| {
+        let mut balances = service.tokens_balance_by(account.clone()).unwrap();
+        balances.sort_by_key(|(token, _)| *token);
+        balances
+    };
+    let before = balances(&from);
+    let traces = service.request_trace_index_get().unwrap();
+    let invalid_to = BusinessError::Swap("INVALID_TO".into());
+    for subaccount in [None, Some(pool.subaccount.clone())] {
+        let to = Account {
+            owner: service.pocket.canister_id,
+            subaccount,
+        };
+        let recipient_before = balances(&to);
+        let exact_in = TokenPairSwapExactTokensForTokensArgs {
+            from: from.clone(),
+            to: to.clone(),
+            amount_in: 1_000_000u64.into(),
+            amount_out_min: 1u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let exact_out = TokenPairSwapTokensForExactTokensArgs {
+            from: from.clone(),
+            to: to.clone(),
+            amount_in_max: 1_000_000u64.into(),
+            amount_out: 1u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let loan = TokenPairSwapByLoanArgs {
+            from: from.clone(),
+            to: to.clone(),
+            loan: 20_000u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let rejected_swap = TokenPairSwapTokensResult::Err(invalid_to.clone());
+        assert_eq!(
+            service.pair_swap_exact_tokens_for_tokens(exact_in, None).unwrap(),
+            rejected_swap
+        );
+        assert_eq!(
+            service.pair_swap_tokens_for_exact_tokens(exact_out, None).unwrap(),
+            rejected_swap
+        );
+        assert_eq!(service.pair_swap_by_loan(loan, None).unwrap(), rejected_swap);
+
+        let add = TokenPairLiquidityAddArgs {
+            from: from.clone(),
+            to: to.clone(),
+            swap_pair: swap_pair.clone(),
+            amount_desired: (1_000_000u64.into(), 1_000_000u64.into()),
+            amount_min: Default::default(),
+            liquidity_min: None,
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        assert_eq!(
+            service.pair_liquidity_add(add, None).unwrap(),
+            TokenPairLiquidityAddResult::Err(invalid_to.clone())
+        );
+        let remove = TokenPairLiquidityRemoveArgs {
+            from: from.clone(),
+            to: to.clone(),
+            swap_pair: swap_pair.clone(),
+            liquidity_without_fee: 1_000_000u64.into(),
+            amount_min: Default::default(),
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let rejected_remove = TokenPairLiquidityRemoveResult::Err(invalid_to.clone());
+        assert_eq!(
+            service.pair_liquidity_remove(remove.clone(), None).unwrap(),
+            rejected_remove
+        );
+        assert_eq!(
+            service.pair_liquidity_remove_and_withdraw(remove.clone()).unwrap(),
+            (rejected_remove.clone(), None)
+        );
+        assert_eq!(
+            service.pair_liquidity_remove_and_withdraw_async(remove).unwrap(),
+            (rejected_remove, None)
+        );
+
+        let deposit = TokenPairSwapWithDepositAndWithdrawArgs {
+            from: from.clone(),
+            to: to.clone(),
+            deposit_amount_without_fee: 1_000_000u64.into(),
+            deposit_fee: None,
+            withdraw_fee: None,
+            amount_out_min: 1u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let rejected_deposit = (TokenChangedResult::Err(invalid_to.clone()), None, None);
+        assert_eq!(
+            service.pair_swap_with_deposit_and_withdraw(deposit.clone()).unwrap(),
+            rejected_deposit
+        );
+        assert_eq!(
+            service.pair_swap_with_deposit_and_withdraw_async(deposit).unwrap(),
+            rejected_deposit
+        );
+
+        assert_eq!(balances(&from), before);
+        assert_eq!(balances(&to), recipient_before);
+        assert_eq!(service.pairs_query_raw().unwrap(), pools);
+        assert_eq!(service.request_trace_index_get().unwrap(), traces);
+    }
 }
 
 fn deploy_icrc2<'a>(

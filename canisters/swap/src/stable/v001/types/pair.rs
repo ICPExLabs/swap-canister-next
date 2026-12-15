@@ -406,6 +406,24 @@ mod guard {
             self.lock.required.clone()
         }
 
+        /// Check the final balances of every distinct pool in this operation, including all hops.
+        pub fn check_pool_balances<T: SelfCanisterArg>(
+            &self,
+            guard: &InnerTokenPairSwapGuard<'_, '_, '_, T>,
+        ) -> Result<(), BusinessError> {
+            let owner = guard.arg.arg.get_self_canister().id();
+            for MarketMaker::SwapV2(pool) in self.stack_pairs.values() {
+                let account = Account {
+                    owner,
+                    subaccount: Some(pool.subaccount),
+                };
+                let balance0 = guard.token_balance_of(pool.token0, account)?;
+                let balance1 = guard.token_balance_of(pool.token1, account)?;
+                check_pool_reserves(&balance0, &balance1, &pool.reserve0, &pool.reserve1)?;
+            }
+            Ok(())
+        }
+
         pub(super) fn remove_token_pair(&mut self, pa: &TokenPairAmm) {
             self.removed_pairs.insert(*pa);
         }
@@ -464,6 +482,13 @@ mod guard {
             }
         }
     }
+}
+
+fn check_pool_reserves(balance0: &Nat, balance1: &Nat, reserve0: &Nat, reserve1: &Nat) -> Result<(), BusinessError> {
+    if balance0 < reserve0 || balance1 < reserve1 {
+        return Err(BusinessError::Swap("INSUFFICIENT_POOL_BALANCE".into()));
+    }
+    Ok(())
 }
 
 impl TokenPairsGuard<'_> {
@@ -707,6 +732,10 @@ impl TokenPairsGuard<'_> {
             &arg.path,
             &pas,
         )?;
+        // Repayment must never debit a pool in the route, even for internal callers.
+        if pool_accounts.contains(&arg.to) {
+            return Err(BusinessError::Swap("INVALID_TO".into()));
+        }
 
         // The lender, that is, the canister itself
         let loaner = Account {
@@ -736,5 +765,20 @@ impl TokenPairsGuard<'_> {
         })?;
 
         Ok(TokenPairSwapTokensSuccess { amounts })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_balances_may_exceed_but_must_cover_each_reserve() {
+        let check = |a: u64, b: u64| check_pool_reserves(&a.into(), &b.into(), &10u64.into(), &20u64.into());
+        assert!(check(10, 20).is_ok());
+        assert!(check(11, 21).is_ok());
+        for result in [check(9, 21), check(11, 19)] {
+            assert!(matches!(result, Err(BusinessError::Swap(message)) if message == "INSUFFICIENT_POOL_BALANCE"));
+        }
     }
 }

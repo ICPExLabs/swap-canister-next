@@ -1031,6 +1031,18 @@ impl Service<'_> {
         Ok(result)
     }
 
+    fn update_call_multi<R: for<'de> candid::utils::ArgumentDecoder<'de>>(
+        &self,
+        method: &str,
+        payload: Vec<u8>,
+    ) -> Result<R> {
+        let response = self
+            .pocket
+            .pic
+            .update_call(self.pocket.canister_id, self.sender, method, payload)?;
+        Ok(decode_args(&response).unwrap())
+    }
+
     // ======================= common apis =======================
 
     pub fn get_candid_interface_tmp_hack(&self) -> Result<String> {
@@ -1130,21 +1142,13 @@ impl Service<'_> {
         &self,
         arg0: TokenPairLiquidityRemoveArgs,
     ) -> Result<(TokenPairLiquidityRemoveResult, Option<ManyTokenChangedResult>)> {
-        let response = self.pocket.pic.update_call(
-            self.pocket.canister_id,
-            self.sender,
-            "pair_liquidity_remove_and_withdraw",
-            encode_one(arg0).unwrap(),
-        )?;
-        let result = decode_args(response.as_slice()).unwrap();
-        Ok(result)
-        // self.update_call("pair_liquidity_remove_and_withdraw", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_liquidity_remove_and_withdraw", encode_one(arg0).unwrap())
     }
     pub fn pair_liquidity_remove_and_withdraw_async(
         &self,
         arg0: TokenPairLiquidityRemoveArgs,
     ) -> Result<(TokenPairLiquidityRemoveResult, Option<ManyTokenChangedResult>)> {
-        self.update_call("pair_liquidity_remove_and_withdraw_async", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_liquidity_remove_and_withdraw_async", encode_one(arg0).unwrap())
     }
     pub fn pair_query(&self, arg0: TokenPairPool) -> Result<Option<MarketMakerView>> {
         self.query_call("pair_query", encode_one(arg0).unwrap())
@@ -1187,15 +1191,7 @@ impl Service<'_> {
         Option<TokenPairSwapTokensResult>,
         Option<TokenChangedResult>,
     )> {
-        let response = self.pocket.pic.update_call(
-            self.pocket.canister_id,
-            self.sender,
-            "pair_swap_with_deposit_and_withdraw",
-            encode_one(arg0).unwrap(),
-        )?;
-        let result = decode_args(response.as_slice()).unwrap();
-        Ok(result)
-        // self.update_call("pair_swap_with_deposit_and_withdraw", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_swap_with_deposit_and_withdraw", encode_one(arg0).unwrap())
     }
     pub fn pair_swap_with_deposit_and_withdraw_async(
         &self,
@@ -1205,7 +1201,7 @@ impl Service<'_> {
         Option<TokenPairSwapTokensResult>,
         Option<TokenChangedResult>,
     )> {
-        self.update_call("pair_swap_with_deposit_and_withdraw_async", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_swap_with_deposit_and_withdraw_async", encode_one(arg0).unwrap())
     }
     pub fn pairs_query(&self) -> Result<Vec<(TokenPairPool, MarketMakerView)>> {
         self.query_call("pairs_query", Encode!(&()).unwrap())

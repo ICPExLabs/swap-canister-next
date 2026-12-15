@@ -77,6 +77,7 @@ impl<'a> TokenPairSwapGuard<'a> {
                     arg,
                 };
                 let data = self.pairs_guard.add_liquidity(&mut inner, pa)?;
+                self.pairs_guard.check_pool_balances(&inner)?;
                 trace.trace("Token Pair Add Liquidity Done.".into());
                 Ok(data)
             },
@@ -102,6 +103,7 @@ impl<'a> TokenPairSwapGuard<'a> {
                     arg,
                 };
                 let data = self.pairs_guard.remove_liquidity(&mut inner, pa)?;
+                self.pairs_guard.check_pool_balances(&inner)?;
                 trace.trace("Token Pair Remove Liquidity Done.".into());
                 Ok(data)
             },
@@ -127,6 +129,7 @@ impl<'a> TokenPairSwapGuard<'a> {
                     arg,
                 };
                 let data = self.pairs_guard.swap_exact_tokens_for_tokens(&mut inner, pas)?;
+                self.pairs_guard.check_pool_balances(&inner)?;
                 trace.trace("Token Pair Swap Exact Tokens for Tokens Done.".into());
                 Ok(data)
             },
@@ -152,6 +155,7 @@ impl<'a> TokenPairSwapGuard<'a> {
                     arg,
                 };
                 let data = self.pairs_guard.swap_tokens_for_exact_tokens(&mut inner, pas)?;
+                self.pairs_guard.check_pool_balances(&inner)?;
                 trace.trace("Token Pair Swap Tokens for Exact Tokens Done.".into());
                 Ok(data)
             },
@@ -177,6 +181,8 @@ impl<'a> TokenPairSwapGuard<'a> {
                     arg,
                 };
                 let data = self.pairs_guard.swap_by_loan(&mut inner, pas)?;
+                // Repayment happens after the last swap has updated its reserves.
+                self.pairs_guard.check_pool_balances(&inner)?;
                 trace.trace("Token Pair Swap by Loan Done.".into());
                 Ok(data)
             },

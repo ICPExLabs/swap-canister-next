@@ -19,7 +19,10 @@ impl CheckArgs for TokenPairSwapWithDepositAndWithdrawArgs {
         }
 
         // check owner
-        check_caller(&self.from.owner)?;
+        let (self_canister, _) = check_caller(&self.from.owner)?;
+        // The internal swap credits `from`; the final withdrawal pays `to`.
+        check_to_account(&self.from, &self_canister)?;
+        check_to_account(&self.to, &self_canister)?;
 
         // check path
         check_path(&self.path)?;

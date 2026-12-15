@@ -27,6 +27,7 @@ impl CheckArgs for TokenPairSwapByLoanArgs {
 
         // check owner
         let (self_canister, caller) = check_caller(&self.from.owner)?;
+        check_to_account(&self.to, &self_canister)?;
 
         // check pools
         let mut pas = vec![];
