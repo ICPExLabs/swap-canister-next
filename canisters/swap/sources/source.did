@@ -79,6 +79,10 @@ type CurrentArchiving = record {
   max_length : nat64;
   block_height_offset : nat64;
 };
+type DepositStatus = variant {
+  CheckTransfer;
+  PendingCredit : record { height : nat; retry_at : nat64; retries : nat8 };
+};
 type DepositToken = record {
   to : Account;
   token : principal;
@@ -206,6 +210,12 @@ type PairSwapTokensForExactTokensArgWithMeta = record {
   caller : principal;
 };
 type PauseReason = record { timestamp_nanos : int; message : text };
+type PendingDeposit = record {
+  id : nat64;
+  fee : nat;
+  status : DepositStatus;
+  deposit : TokenDepositArgWithMeta;
+};
 type Permission = variant { Permitted : text; Forbidden : text };
 type PermissionUpdatedArg = variant {
   UpdateRolePermission : record { text; opt vec text };
@@ -743,6 +753,7 @@ service : (opt InitArgs) -> {
   token_balance_by : (principal, Account) -> (nat) query;
   token_balance_of : (principal, Account) -> (nat) query;
   token_deposit : (TokenDepositArgs, opt nat8) -> (TokenChangedResult);
+  token_pending_deposits : (nat64) -> (vec PendingDeposit) query;
   token_query : (principal) -> (opt TokenInfo) query;
   token_transfer : (TokenTransferArgs, opt nat8) -> (TokenChangedResult);
   token_withdraw : (TokenWithdrawArgs, opt nat8) -> (TokenChangedResult);

@@ -68,6 +68,7 @@ fn post_upgrade(args: Option<UpgradeArgs>) {
         state.borrow_mut().upgrade(args); // ! After recovery, upgrade to the latest version
         state.borrow_mut().schedule_reload(); // * Reset timing tasks
     });
+    crate::business::token::deposit::restore_timers(0);
 }
 
 // ==================== Save data before upgrade, would be execute next upgrade ====================

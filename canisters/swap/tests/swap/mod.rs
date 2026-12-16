@@ -728,6 +728,24 @@ pub enum PermissionUpdatedArg {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
+pub enum DepositStatus {
+    CheckTransfer,
+    PendingCredit {
+        height: candid::Nat,
+        retries: u8,
+        retry_at: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
+pub struct PendingDeposit {
+    pub id: u64,
+    pub fee: candid::Nat,
+    pub deposit: TokenDepositArgWithMeta,
+    pub status: DepositStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
 pub struct TokenDepositArgWithMeta {
     pub arg: DepositToken,
     pub now: u64,
@@ -1294,6 +1312,9 @@ impl Service<'_> {
     }
     pub fn token_deposit(&self, arg0: TokenDepositArgs, arg1: Option<u8>) -> Result<TokenChangedResult> {
         self.update_call("token_deposit", encode_args((&arg0, &arg1)).unwrap())
+    }
+    pub fn token_pending_deposits(&self, after: u64) -> Result<Vec<PendingDeposit>> {
+        self.query_call("token_pending_deposits", encode_one(after).unwrap())
     }
     pub fn token_query(&self, arg0: Principal) -> Result<Option<TokenInfo>> {
         self.query_call("token_query", encode_one(arg0).unwrap())

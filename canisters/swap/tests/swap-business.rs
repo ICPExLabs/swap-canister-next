@@ -1271,3 +1271,156 @@ fn assert_swap_get_blocks(view: archive_swap::GetSwapBlocksResult, required: usi
     }
     panic!("Expected GetSwapBlocksResult::Ok, got {view:?}");
 }
+
+#[ignore]
+#[test]
+fn deposit_credit_recovers_after_contention_and_upgrade() {
+    use candid::{decode_one, encode_args};
+    use std::time::Duration;
+    use swap::*;
+
+    let pic = PocketIc::new();
+    let owner = Principal::from_text("2ibo7-dia").unwrap();
+    let recipient = Principal::from_text("uuc56-gyb").unwrap();
+    let token = Principal::from_text("mxzaz-hqaaa-aaaar-qaada-cai").unwrap();
+    let ledger = deploy_icrc2(&pic, owner, token, "ckBTC", 8, 10, vec![(owner, 100_000)], recipient);
+    let other = Principal::from_text("lvfsa-2aaaa-aaaaq-aaeyq-cai").unwrap();
+    let remote = deploy_icrc2(
+        &pic,
+        owner,
+        other,
+        "snsICX",
+        8,
+        100_000,
+        vec![(owner, 10_000_000)],
+        recipient,
+    );
+    let id = pic.create_canister_on_subnet(Some(owner), None, pic.get_subnet(token).unwrap());
+    assert_ne!(pic.get_subnet(id), pic.get_subnet(other));
+    pic.add_cycles(id, INIT_CYCLES);
+    pic.install_canister(
+        id,
+        WASM_MODULE.to_vec(),
+        encode_one(None::<InitArgs>).unwrap(),
+        Some(owner),
+    );
+    let swap = PocketedCanisterId::new(id, &pic);
+    let service = swap.sender(owner);
+    let account = |owner| Account {
+        owner,
+        subaccount: None,
+    };
+    let external = |owner| icrc2::Account {
+        owner,
+        subaccount: None,
+    };
+    let balance = |owner| ledger.sender(owner).icrc1_balance_of(external(owner)).unwrap();
+    let deposit = |to| TokenDepositArgs {
+        token,
+        from: account(owner),
+        to: account(to),
+        deposit_amount_without_fee: 1_000u64.into(),
+        fee: None,
+        created: None,
+        memo: None,
+    };
+
+    assert!(matches!(
+        service.token_deposit(deposit(owner), None).unwrap(),
+        TokenChangedResult::Err(BusinessError::TransferFromError(_))
+    ));
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+    assert!(swap.sender(recipient).token_pending_deposits(0).is_err());
+    assert!(matches!(
+        ledger
+            .sender(owner)
+            .icrc2_approve(icrc2::ApproveArgs::new(external(id), 50_000u64.into()))
+            .unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    assert!(matches!(
+        service.token_deposit(deposit(owner), None).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+
+    assert!(matches!(
+        remote
+            .sender(owner)
+            .icrc2_approve(icrc2::ApproveArgs::new(external(id), 5_000_000u64.into()))
+            .unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    let seed = TokenDepositArgs {
+        token: other,
+        deposit_amount_without_fee: 2_000_000u64.into(),
+        ..deposit(owner)
+    };
+    assert!(matches!(
+        service.token_deposit(seed, None).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+
+    // A cross-subnet withdrawal holds the lock when the local deposit gets its receipt.
+    let withdrawal = TokenWithdrawArgs {
+        token: other,
+        from: account(owner),
+        to: account(owner),
+        withdraw_amount_without_fee: 100u64.into(),
+        fee: None,
+        created: None,
+        memo: None,
+    };
+    let debit = pic
+        .submit_call(
+            id,
+            owner,
+            "token_withdraw",
+            encode_args((&withdrawal, None::<u8>)).unwrap(),
+        )
+        .unwrap();
+    let credit = pic
+        .submit_call(
+            id,
+            owner,
+            "token_deposit",
+            encode_args((deposit(recipient), None::<u8>)).unwrap(),
+        )
+        .unwrap();
+    let result = decode_one::<TokenChangedResult>(&pic.await_call(credit).unwrap()).unwrap();
+    assert!(
+        matches!(&result, TokenChangedResult::Err(BusinessError::SystemError(msg)) if msg.contains("credit pending")),
+        "{result:?}"
+    );
+    assert!(matches!(
+        decode_one::<TokenChangedResult>(&pic.await_call(debit).unwrap()).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+
+    let pending = service.token_pending_deposits(0).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].deposit.arg.to, account(recipient));
+    assert_eq!(pending[0].deposit.caller, owner);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(0u64)
+    );
+    let before = balance(id);
+    assert_eq!(before, Nat::from(2_000u64));
+
+    pic.upgrade_canister(id, WASM_MODULE.to_vec(), encode_one(None::<()>).unwrap(), Some(owner))
+        .unwrap();
+    assert_eq!(service.token_pending_deposits(0).unwrap(), pending);
+    for seconds in [2, 60] {
+        pic.advance_time(Duration::from_secs(seconds));
+        for _ in 0..8 {
+            pic.tick();
+        }
+        assert!(service.token_pending_deposits(0).unwrap().is_empty());
+        assert_eq!(
+            swap.sender(recipient).token_balance(token, None).unwrap(),
+            Nat::from(1_000u64)
+        );
+        assert_eq!(balance(id), before);
+    }
+}
