@@ -1371,32 +1371,28 @@ fn deposit_credit_recovers_after_contention_and_upgrade() {
         created: None,
         memo: None,
     };
-    let debit = pic
-        .submit_call(
+    let submit_withdrawal = || {
+        pic.submit_call(
             id,
             owner,
             "token_withdraw",
             encode_args((&withdrawal, None::<u8>)).unwrap(),
         )
-        .unwrap();
-    let credit = pic
-        .submit_call(
-            id,
-            owner,
-            "token_deposit",
-            encode_args((deposit(recipient), None::<u8>)).unwrap(),
-        )
-        .unwrap();
-    let result = decode_one::<TokenChangedResult>(&pic.await_call(credit).unwrap()).unwrap();
-    assert!(
-        matches!(&result, TokenChangedResult::Err(BusinessError::SystemError(msg)) if msg.contains("credit pending")),
-        "{result:?}"
-    );
-    assert!(matches!(
-        decode_one::<TokenChangedResult>(&pic.await_call(debit).unwrap()).unwrap(),
-        TokenChangedResult::Ok(_)
-    ));
-
+        .unwrap()
+    };
+    let submit_pending = |args: TokenDepositArgs| {
+        let debit = submit_withdrawal();
+        let credit = pic
+            .submit_call(id, owner, "token_deposit", encode_args((args, None::<u8>)).unwrap())
+            .unwrap();
+        let result = decode_one::<TokenChangedResult>(&pic.await_call(credit).unwrap()).unwrap();
+        assert!(
+            matches!(&result, TokenChangedResult::Err(BusinessError::SystemError(msg)) if msg.contains("credit pending")),
+            "{result:?}"
+        );
+        decode_one::<TokenChangedResult>(&pic.await_call(debit).unwrap()).unwrap()
+    };
+    assert!(matches!(submit_pending(deposit(recipient)), TokenChangedResult::Ok(_)));
     let pending = service.token_pending_deposits(0).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].deposit.arg.to, account(recipient));
@@ -1423,4 +1419,126 @@ fn deposit_credit_recovers_after_contention_and_upgrade() {
         );
         assert_eq!(balance(id), before);
     }
+
+    // Fund a non-default source account. The internal recipient must never receive the refund.
+    let subaccount = Some(serde_bytes::ByteBuf::from(vec![7; 32]));
+    let source = icrc2::Account {
+        owner,
+        subaccount: subaccount.clone(),
+    };
+    let transfer = icrc2::TransferArg {
+        to: source.clone(),
+        amount: 5_000u64.into(),
+        fee: None,
+        memo: None,
+        created_at_time: None,
+        from_subaccount: None,
+    };
+    let reply = pic
+        .update_call(token, owner, "icrc1_transfer", encode_one(transfer).unwrap())
+        .unwrap();
+    assert!(matches!(
+        decode_one::<icrc2::Result_>(&reply).unwrap(),
+        icrc2::Result_::Ok(_)
+    ));
+    let approve = icrc2::ApproveArgs {
+        from_subaccount: subaccount.clone(),
+        ..icrc2::ApproveArgs::new(external(id), 4_000u64.into())
+    };
+    assert!(matches!(
+        ledger.sender(owner).icrc2_approve(approve).unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    let slow_ledger = wat::parse_str(include_str!("icrc2/delayed_withdrawal.wat")).unwrap();
+    pic.reinstall_canister(other, slow_ledger, vec![], Some(owner)).unwrap();
+    let check_delay = |result: TokenChangedResult| {
+        assert!(
+            matches!(&result, TokenChangedResult::Err(BusinessError::CallCanisterError(message)) if message.contains("delayed withdrawal")),
+            "{result:?}"
+        );
+    };
+    let source_balance = || ledger.sender(owner).icrc1_balance_of(source.clone()).unwrap();
+    let initial = source_balance();
+    let from = Account { owner, subaccount };
+    check_delay(submit_pending(TokenDepositArgs {
+        from: from.clone(),
+        ..deposit(recipient)
+    }));
+    assert_eq!(source_balance(), initial.clone() - 1_010u64);
+    let keep_locked = || {
+        for (retry, delay) in [1, 2, 4, 8, 16].into_iter().enumerate() {
+            let pending = service.token_pending_deposits(0).unwrap();
+            assert_eq!(pending.len(), 1);
+            assert!(
+                matches!(pending[0].status, DepositStatus::PendingCredit { retries, .. } if retries as usize == retry)
+            );
+            pic.advance_time(Duration::from_secs(delay));
+            let debit = submit_withdrawal();
+            check_delay(decode_one::<TokenChangedResult>(&pic.await_call(debit).unwrap()).unwrap());
+            for _ in 0..5 {
+                pic.tick();
+            }
+        }
+    };
+    keep_locked();
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+    assert_eq!(source_balance(), initial.clone() - 20u64);
+    assert_eq!(balance(id), before);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(1_000u64)
+    );
+
+    // An amount equal to the fee cannot be refunded. Keep it until it can be credited.
+    check_delay(submit_pending(TokenDepositArgs {
+        from,
+        deposit_amount_without_fee: 10u64.into(),
+        ..deposit(recipient)
+    }));
+    keep_locked();
+    assert_eq!(service.token_pending_deposits(0).unwrap().len(), 1);
+    pic.advance_time(Duration::from_secs(61));
+    for _ in 0..8 {
+        pic.tick();
+    }
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+    assert_eq!(balance(id), before + 10u64);
+    assert_eq!(source_balance(), initial - 40u64);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(1_010u64)
+    );
+
+    // An undecodable reply is not proof of failure. Neither an uncertain refund nor
+    // an uncertain transfer may resume crediting after another timer or upgrade.
+    check_delay(submit_pending(deposit(recipient)));
+    let missing_receipt = wat::parse_str(
+        r#"(module
+        (import "ic0" "msg_reply" (func $reply))
+        (func (export "canister_update icrc1_transfer") (call $reply))
+        (func (export "canister_update icrc2_transfer_from") (call $reply)))"#,
+    )
+    .unwrap();
+    pic.reinstall_canister(token, missing_receipt, vec![], Some(owner))
+        .unwrap();
+    keep_locked();
+    assert!(matches!(
+        service.token_deposit(deposit(recipient), None).unwrap(),
+        TokenChangedResult::Err(BusinessError::SystemError(message)) if message.contains("ledger outcome unknown")
+    ));
+    let pending = service.token_pending_deposits(0).unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(pending[0].status, DepositStatus::CheckRefund { .. }));
+    assert!(matches!(pending[1].status, DepositStatus::CheckTransfer));
+    pic.upgrade_canister(id, WASM_MODULE.to_vec(), encode_one(None::<()>).unwrap(), Some(owner))
+        .unwrap();
+    pic.advance_time(Duration::from_secs(120));
+    for _ in 0..8 {
+        pic.tick();
+    }
+    assert_eq!(service.token_pending_deposits(0).unwrap(), pending);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(1_010u64)
+    );
 }

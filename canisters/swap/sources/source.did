@@ -81,7 +81,9 @@ type CurrentArchiving = record {
 };
 type DepositStatus = variant {
   CheckTransfer;
+  Refunding : record { height : nat; started_at : nat64 };
   PendingCredit : record { height : nat; retry_at : nat64; retries : nat8 };
+  CheckRefund : record { height : nat; started_at : nat64 };
 };
 type DepositToken = record {
   to : Account;

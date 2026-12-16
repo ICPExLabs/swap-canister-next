@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use ic_cdk::call::CallErrorExt;
-use icrc_ledger_types::icrc2::transfer_from::TransferFromError;
+use icrc_ledger_types::{icrc1::transfer::TransferError, icrc2::transfer_from::TransferFromError};
 
-use crate::services::icrc2::{Service, TransferFromArgs};
+use crate::services::icrc2::{Service, TransferArg, TransferFromArgs};
 
 #[allow(unused)]
 use crate::stable::*;
@@ -198,9 +198,69 @@ fn retry_credit(id: u64, scheduled_at: u64) {
                 return;
             }
             let height = height.clone();
-            schedule_credit(record, height, retries.saturating_add(1));
+            let retries = retries.saturating_add(1);
+            if retries as usize >= RETRY_DELAYS.len() {
+                start_refund(record, height);
+            } else {
+                schedule_credit(record, height, retries);
+            }
         }
     }
+}
+
+// The deposit fee was paid by the sender separately. The transfer and the refund
+// fee together may spend only the amount received, even for a subaccount deposit.
+fn refund_args(record: &PendingDeposit, started_at: u64) -> Option<TransferArg> {
+    let deposit = &record.deposit.arg;
+    if record.fee == Nat::default() || deposit.amount <= record.fee {
+        return None;
+    }
+    Some(TransferArg {
+        from_subaccount: None,
+        to: deposit.from,
+        amount: deposit.amount.clone() - record.fee.clone(),
+        fee: Some(record.fee.clone()),
+        memo: Some(format!("refund:{}", record.id).into_bytes().into()),
+        created_at_time: Some(started_at),
+    })
+}
+
+fn start_refund(mut record: PendingDeposit, height: Nat) {
+    let started_at = ic_cdk::api::time();
+    let Some(args) = refund_args(&record, started_at) else {
+        // A positive refund cannot be funded. Keep trying to credit the full amount instead.
+        schedule_credit(record, height, RETRY_DELAYS.len() as u8);
+        return;
+    };
+
+    // Exclude all credit retries before scheduling a transfer. A callback trap leaves
+    // this record in Refunding for reconciliation, including across canister upgrades.
+    record.status = DepositStatus::Refunding {
+        height: height.clone(),
+        started_at,
+    };
+    save(record.clone());
+    ic_cdk::futures::spawn(async move {
+        let id = record.id;
+        let result = Service(record.deposit.arg.token).icrc_1_transfer(args).await;
+        match result {
+            Ok(Ok(block)) => {
+                with_mut_state(|s| s.pending_deposits_mut().records.remove(&id));
+                ic_cdk::println!("Deposit {id} refunded at ledger block {block}");
+            }
+            Err(err) if err.is_clean_reject() => {
+                schedule_credit(record, height, RETRY_DELAYS.len() as u8);
+            }
+            Ok(Err(TransferError::Duplicate { .. })) | Err(_) => {
+                record.status = DepositStatus::CheckRefund { height, started_at };
+                save(record);
+            }
+            Ok(Err(err)) => {
+                ic_cdk::println!("Deposit {id} refund rejected: {err}");
+                schedule_credit(record, height, RETRY_DELAYS.len() as u8);
+            }
+        }
+    });
 }
 
 #[ic_cdk::query(guard = "has_business_config_maintaining")]

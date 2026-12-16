@@ -730,6 +730,14 @@ pub enum PermissionUpdatedArg {
 #[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
 pub enum DepositStatus {
     CheckTransfer,
+    Refunding {
+        height: candid::Nat,
+        started_at: u64,
+    },
+    CheckRefund {
+        height: candid::Nat,
+        started_at: u64,
+    },
     PendingCredit {
         height: candid::Nat,
         retries: u8,

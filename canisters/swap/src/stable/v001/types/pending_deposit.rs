@@ -7,6 +7,8 @@ pub enum DepositStatus {
     // The transfer outcome must be checked on the ledger before any credit or refund.
     CheckTransfer,
     PendingCredit { height: Nat, retries: u8, retry_at: u64 },
+    Refunding { height: Nat, started_at: u64 },
+    CheckRefund { height: Nat, started_at: u64 },
 }
 
 #[derive(Clone, Debug, CandidType, Deserialize)]

@@ -41,4 +41,5 @@ futures = { workspace = true }
 
 [dev-dependencies]
 pocket-ic = { workspace = true }
+wat = { workspace = true }
 # serde_bytes = { workspace = true }
