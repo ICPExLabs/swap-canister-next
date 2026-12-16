@@ -341,6 +341,10 @@ impl MutableBusiness for InnerState {
         );
     }
 
+    fn business_config_token_fee_refresh(&mut self, token: TokenInfo, fee: Nat) {
+        self.updated(|s| s.tokens.refresh_fee(token, fee));
+    }
+
     // token custom
     fn business_config_token_custom_put(&mut self, arg: ArgWithMeta<TokenInfo>) {
         let mut trace = ic_canister_kit::common::trap(self.request_traces.be_guard_by(arg.clone().into()));

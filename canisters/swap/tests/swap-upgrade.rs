@@ -76,12 +76,15 @@ fn test_swap_upgrade() {
     assert_eq!(arg, vec![68, 73, 68, 76, 1, 110, 127, 1, 0, 0]); // 4449444c016e7f010000
     pic.upgrade_canister(canister_id, WASM_MODULE_1_0_8.to_vec(), arg, Some(default_identity)).unwrap();
     default.pause_replace(None).unwrap();
+    let goldao = Principal::from_text("tyyy3-4aaaa-aaaaq-aab7a-cai").unwrap();
+    assert_eq!(default.token_query(goldao).unwrap().unwrap().fee, 100_000u64);
 
     // ! next
     for _ in 0..6 { pic.tick(); } // 🕰︎
     let arg: Vec<u8> = encode_one(None::<()>).unwrap();
     assert_eq!(arg, vec![68, 73, 68, 76, 1, 110, 127, 1, 0, 0]); // 4449444c016e7f010000
     pic.upgrade_canister(canister_id, WASM_MODULE_NEXT.to_vec(), arg, Some(default_identity)).unwrap();
+    assert_eq!(default.token_query(goldao).unwrap().unwrap().fee, 1_000_000_000u64);
 
     // ! next
     for _ in 0..6 { pic.tick(); } // 🕰︎

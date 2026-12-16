@@ -1135,6 +1135,9 @@ impl Service<'_> {
     pub fn config_token_custom_remove(&self, arg0: Principal) -> Result<Option<TokenInfo>> {
         self.query_call("config_token_custom_remove", encode_one(arg0).unwrap())
     }
+    pub fn config_token_fee_refresh(&self, token: Principal) -> Result<TokenChangedResult> {
+        self.update_call("config_token_fee_refresh", encode_one(token).unwrap())
+    }
     pub fn config_token_frozen(&self, arg0: TokenFrozenArg) -> Result<()> {
         self.query_call("config_token_frozen", encode_one(arg0).unwrap())
     }

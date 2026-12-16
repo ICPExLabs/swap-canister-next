@@ -62,7 +62,7 @@ fn init_tokens() -> HashMap<CanisterId, TokenInfo> {
         TokenInfo::new("qbizb-wiaaa-aaaaq-aabwq-cai", "Sonic",                "SONIC",  8,                   100_000, false), // fee 0.001 SONIC
         TokenInfo::new("rffwt-piaaa-aaaaq-aabqq-cai", "--ex Seers--",         "--SEER--", 8,               100_000_000, false), // fee 1 --SEER--
         TokenInfo::new("rxdbk-dyaaa-aaaaq-aabtq-cai", "Nuance",               "NUA",    8,                   100_000, false), // fee 0.001 NUA
-        TokenInfo::new("tyyy3-4aaaa-aaaaq-aab7a-cai", "GOLDAO",               "GOLDAO", 8,                   100_000, false), // fee 0.001 GOLDAO
+        TokenInfo::new("tyyy3-4aaaa-aaaaq-aab7a-cai", "GOLDAO",               "GOLDAO", 8,             1_000_000_000, false), // fee 10 GOLDAO
         TokenInfo::new("uf2wh-taaaa-aaaaq-aabna-cai", "CatalyzeDAO",          "CTZ",    8,                   100_000, false), // fee 0.001 CTZ
         TokenInfo::new("vtrom-gqaaa-aaaaq-aabia-cai", "BOOM",                 "BOOM",   8,                 1_000_000, false), // fee 0.01 BOOM
         TokenInfo::new("xsi2v-cyaaa-aaaaq-aabfq-cai", "DecideAI",             "DCD",    8,                    10_000, false), // fee 0.0001 DCD

@@ -15,6 +15,31 @@ fn config_token_custom_query() -> Vec<TokenInfo> {
 
 // ============================== update ==============================
 
+// The caller selects a supported ledger, never the fee. Internal LP tokens have no ledger.
+#[ic_cdk::update(guard = "has_business_config_custom_token")]
+async fn config_token_fee_refresh(canister_id: CanisterId) -> Result<Nat, BusinessError> {
+    use crate::business::token::ledger_token;
+
+    let admin = caller();
+    let before = ledger_token(canister_id)?;
+    let fee = crate::services::icrc2::Service(canister_id).icrc_1_fee().await?;
+    if fee == Nat::default() {
+        return Err(BusinessError::invalid_transfer_fee(canister_id, fee));
+    }
+
+    // The token may have been removed or another refresh may have completed during the call.
+    let current = ledger_token(canister_id)?;
+    if current.fee == fee {
+        return Ok(fee);
+    }
+    if current != before {
+        return Err(BusinessError::system_error("Token changed during fee refresh; retry"));
+    }
+    ic_cdk::println!("Token fee refresh by {admin}: {canister_id} {} -> {fee}", current.fee);
+    with_mut_state(|s| s.business_config_token_fee_refresh(current, fee.clone()));
+    Ok(fee)
+}
+
 #[ic_cdk::update(guard = "has_business_config_custom_token")]
 async fn config_token_custom_put(token: TokenInfo) {
     // preset can not modify

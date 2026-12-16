@@ -12,6 +12,9 @@ pub struct Tokens {
     stable_custom_tokens: StableBTreeMap<CanisterId, TokenInfo>,
     #[serde(skip)]
     custom_tokens: Option<HashMap<CanisterId, TokenInfo>>,
+    // Only preset fees that differ from the compiled defaults need upgrade storage.
+    #[serde(default)]
+    preset_fee_overrides: HashMap<CanisterId, Nat>,
     frozen_tokens: HashSet<CanisterId>, // frozen token
 }
 impl Default for Tokens {
@@ -19,6 +22,7 @@ impl Default for Tokens {
         Self {
             stable_custom_tokens: init_custom_tokens(),
             custom_tokens: Default::default(),
+            preset_fee_overrides: Default::default(),
             frozen_tokens: Default::default(),
         }
     }
@@ -67,10 +71,27 @@ impl Tokens {
                 }
             }
         }
-        for (_, token) in PRESET_TOKENS.iter() {
-            all_tokens.insert(token.canister_id, Cow::Borrowed(token));
+        for (id, preset) in PRESET_TOKENS.iter() {
+            let mut token = Cow::Borrowed(preset);
+            if let Some(fee) = self.preset_fee_overrides.get(id) {
+                token.to_mut().fee = fee.clone();
+            }
+            all_tokens.insert(*id, token);
         }
         all_tokens
+    }
+
+    pub fn refresh_fee(&mut self, mut token: TokenInfo, fee: Nat) {
+        if let Some(preset) = PRESET_TOKENS.get(&token.canister_id) {
+            if fee == preset.fee {
+                self.preset_fee_overrides.remove(&token.canister_id);
+            } else {
+                self.preset_fee_overrides.insert(token.canister_id, fee);
+            }
+        } else {
+            token.fee = fee;
+            self.put_custom_token(token);
+        }
     }
 
     pub fn token_alive(&self, canister_id: &CanisterId) -> Result<(), BusinessError> {

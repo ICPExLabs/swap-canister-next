@@ -88,6 +88,17 @@ See the [IC guide to reproducible builds](https://docs.internetcomputer.org/guid
 
    Query and update scheduling data via `schedule_find` and `schedule_replace`.
 
+8. **Refresh a token fee**
+
+   When a ledger changes its transfer fee, an operator with `BusinessConfigCustomToken` can call `config_token_fee_refresh` with the ledger principal. For example, to refresh GOLDAO, first verify the target Swap canister for the selected network.
+
+   ```sh
+   dfx canister id --network ic swap
+   dfx canister call --network ic swap config_token_fee_refresh '(principal "tyyy3-4aaaa-aaaaq-aab7a-cai")'
+   ```
+
+   The method reads `icrc1_fee` and returns the effective fee in base units. The value applies to deposits, withdrawals and fee-bearing internal transfers. Failed calls and zero fees leave the previous value unchanged. Refreshed fees for preset and custom tokens survive upgrades. Internal LP tokens have no ledger to refresh.
+
 ---
 
 ### Archive Canisters

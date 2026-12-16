@@ -513,6 +513,10 @@ pub(super) mod mutable {
             ic_cdk::trap("Not supported operation by this version.")
         }
 
+        fn business_config_token_fee_refresh(&mut self, token: TokenInfo, fee: Nat) {
+            ic_cdk::trap("Not supported operation by this version.")
+        }
+
         // token custom
         fn business_config_token_custom_put(&mut self, arg: ArgWithMeta<TokenInfo>) {
             ic_cdk::trap("Not supported operation by this version.")
@@ -795,6 +799,10 @@ pub(super) mod mutable {
         // token frozen
         fn business_config_token_frozen(&mut self, arg: ArgWithMeta<TokenFrozenArg>) {
             self.get_mut().business_config_token_frozen(arg)
+        }
+
+        fn business_config_token_fee_refresh(&mut self, token: TokenInfo, fee: Nat) {
+            self.get_mut().business_config_token_fee_refresh(token, fee)
         }
 
         // token custom
