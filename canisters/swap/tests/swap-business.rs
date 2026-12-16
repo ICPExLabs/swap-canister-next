@@ -1542,3 +1542,173 @@ fn deposit_credit_recovers_after_contention_and_upgrade() {
         Nat::from(1_010u64)
     );
 }
+
+#[ignore]
+#[test]
+fn test_swap_business_apis_fee_refresh() {
+    use swap::*;
+
+    let pic = PocketIc::new();
+    let admin = Principal::from_text("2ibo7-dia").unwrap();
+    let user = Principal::from_text("uuc56-gyb").unwrap();
+    let goldao = Principal::from_text("tyyy3-4aaaa-aaaaq-aab7a-cai").unwrap();
+    let custom = Principal::from_text("ykio2-paaaa-aaaaj-az5ka-cai").unwrap();
+    let id = pic.create_canister_with_settings(Some(admin), None);
+    pic.add_cycles(id, INIT_CYCLES);
+    pic.install_canister(
+        id,
+        WASM_MODULE.to_vec(),
+        encode_one(None::<InitArgs>).unwrap(),
+        Some(admin),
+    );
+    let swap = PocketedCanisterId::new(id, &pic);
+    let service = swap.sender(admin);
+    let wallet = swap.sender(user);
+    let token = |id| service.token_query(id).unwrap().unwrap();
+    let refresh = |id| service.config_token_fee_refresh(id).unwrap();
+    let upgrade_ledger_fee = |id, fee: u64| {
+        let args = icrc2::LedgerArgument::Upgrade(Some(icrc2::UpgradeArgs {
+            transfer_fee: Some(fee.into()),
+            change_archive_options: None,
+            token_symbol: None,
+            metadata: None,
+            change_fee_collector: None,
+            max_memo_length: None,
+            token_name: None,
+            feature_flags: None,
+        }));
+        pic.upgrade_canister(id, ICRC2_WASM_MODULE.to_vec(), encode_one(args).unwrap(), Some(admin))
+            .unwrap();
+    };
+
+    // The preset must be usable without a refresh. Only a token administrator can refresh it.
+    let original = token(goldao);
+    assert_eq!(original.decimals, 8);
+    assert_eq!(original.fee, 1_000_000_000u64);
+    assert!(
+        wallet
+            .config_token_fee_refresh(goldao)
+            .unwrap_err()
+            .reject_message
+            .contains("BusinessConfigCustomToken")
+    );
+    assert_eq!(
+        refresh(custom),
+        TokenChangedResult::Err(BusinessError::NotSupportedToken(custom))
+    );
+
+    let ledger = deploy_icrc2(
+        &pic,
+        admin,
+        goldao,
+        "GOLDAO",
+        8,
+        1_000_000_000,
+        vec![(user, 50_000_000_000)],
+        admin,
+    );
+    assert_eq!(refresh(goldao), TokenChangedResult::Ok(original.fee.clone()));
+    upgrade_ledger_fee(goldao, 1_200_000_000);
+    let updated = TokenInfo {
+        fee: 1_200_000_000u64.into(),
+        ..original.clone()
+    };
+    assert_eq!(refresh(goldao), TokenChangedResult::Ok(updated.fee.clone()));
+    assert_eq!(token(goldao), updated);
+    assert!(service.tokens_query().unwrap().contains(&updated));
+    assert!(service.config_token_custom_query().unwrap().is_empty());
+    assert!(service.config_token_custom_put(updated.clone()).is_err());
+
+    // Custom fees must update the registered token without changing other metadata.
+    deploy_icrc2(&pic, admin, custom, "TEST", 8, 100, vec![(user, 10_000)], admin);
+    let mut info = TokenInfo {
+        canister_id: custom,
+        name: "TEST".into(),
+        symbol: "TEST".into(),
+        decimals: 8,
+        is_lp_token: false,
+        fee: 100u64.into(),
+    };
+    service.config_token_custom_put(info.clone()).unwrap();
+    upgrade_ledger_fee(custom, 50);
+    info.fee = 50u64.into();
+    assert_eq!(refresh(custom), TokenChangedResult::Ok(info.fee.clone()));
+    assert_eq!(service.config_token_custom_query().unwrap(), vec![info.clone()]);
+
+    pic.upgrade_canister(id, WASM_MODULE.to_vec(), encode_one(None::<()>).unwrap(), Some(admin))
+        .unwrap();
+    assert_eq!(token(goldao), updated);
+    assert_eq!(token(custom), info);
+
+    // Exercise the actual ICRC-2 deposit and ICRC-1 withdrawal with the refreshed fee.
+    let account = Account {
+        owner: user,
+        subaccount: None,
+    };
+    let external = |owner| icrc2::Account {
+        owner,
+        subaccount: None,
+    };
+    let mut deposit = TokenDepositArgs {
+        token: goldao,
+        from: account.clone(),
+        to: account.clone(),
+        deposit_amount_without_fee: 6_000_000_000u64.into(),
+        fee: Some(original.fee.clone()),
+        memo: None,
+        created: None,
+    };
+    assert_eq!(
+        wallet.token_deposit(deposit.clone(), None).unwrap(),
+        TokenChangedResult::Err(BusinessError::BadTransferFee {
+            expected_fee: updated.fee.clone()
+        })
+    );
+    assert!(matches!(
+        ledger
+            .sender(user)
+            .icrc2_approve(icrc2::ApproveArgs::new(external(id), 7_200_000_000u64.into()))
+            .unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    deposit.fee = None;
+    assert!(matches!(
+        wallet.token_deposit(deposit, None).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+    let withdraw = TokenWithdrawArgs {
+        token: goldao,
+        from: account.clone(),
+        to: account,
+        fee: Some(updated.fee),
+        withdraw_amount_without_fee: 4_800_000_000u64.into(),
+        memo: None,
+        created: None,
+    };
+    assert!(matches!(
+        wallet.token_withdraw(withdraw, None).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+    assert_eq!(wallet.token_balance(goldao, None).unwrap(), 0u64);
+    assert_eq!(ledger.sender(user).icrc1_balance_of(external(id)).unwrap(), 0u64);
+
+    // Restoring the preset removes the override. A zero fee or failed call cannot replace a good fee.
+    upgrade_ledger_fee(goldao, 1_000_000_000);
+    assert_eq!(refresh(goldao), TokenChangedResult::Ok(original.fee.clone()));
+    assert_eq!(token(goldao), original);
+    upgrade_ledger_fee(custom, 0);
+    assert_eq!(
+        refresh(custom),
+        TokenChangedResult::Err(BusinessError::InvalidTransferFee {
+            token: custom,
+            fee: 0u64.into()
+        })
+    );
+    assert_eq!(token(custom), info);
+    pic.stop_canister(custom, Some(admin)).unwrap();
+    assert!(matches!(
+        refresh(custom),
+        TokenChangedResult::Err(BusinessError::CallCanisterError(_))
+    ));
+    assert_eq!(token(custom), info);
+}

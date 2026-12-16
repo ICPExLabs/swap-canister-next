@@ -673,6 +673,7 @@ service : (opt InitArgs) -> {
   config_token_custom_put : (TokenInfo) -> ();
   config_token_custom_query : () -> (vec TokenInfo) query;
   config_token_custom_remove : (principal) -> (opt TokenInfo);
+  config_token_fee_refresh : (principal) -> (Result);
   config_token_frozen : (TokenFrozenArg) -> ();
   config_token_frozen_query : () -> (vec principal) query;
   encoded_blocks_swap_get : (nat64) -> (
