@@ -13,18 +13,12 @@ pub mod many;
 // withdraw
 
 impl CheckArgs for TokenWithdrawArgs {
-    type Result = (TimestampNanos, SelfCanister, Caller, TokenInfo);
+    type Result = (TimestampNanos, SelfCanister, Caller, Nat);
     fn check_args(&self) -> Result<Self::Result, BusinessError> {
         // ! refuse all action about frozen token
         with_state(|s| s.business_token_alive(&self.token))?;
 
-        // ! must be token, can not be dummy lp token
-        let token = with_state(|s| {
-            s.business_tokens_query()
-                .get(&self.token)
-                .map(|t| t.clone().into_owned())
-        })
-        .ok_or(BusinessError::NotSupportedToken(self.token))?;
+        let token = super::ledger_token(self.token)?;
 
         // check owner
         let (self_canister, caller) = check_caller(&self.from.owner)?;
@@ -35,15 +29,7 @@ impl CheckArgs for TokenWithdrawArgs {
             "to account can not be swap canister"
         );
 
-        // check fee
-        if let Some(fee) = &self.fee
-            && *fee != *::common::utils::math::ZERO
-            && *fee != token.fee
-        {
-            return Err(BusinessError::BadTransferFee {
-                expected_fee: token.fee,
-            });
-        }
+        super::check_ledger_fee(&token, self.fee.as_ref())?;
 
         // check balance
         let balance = with_state(|s| s.business_token_balance_of(self.token, self.from));
@@ -55,7 +41,7 @@ impl CheckArgs for TokenWithdrawArgs {
         // check meta
         let now = check_meta(&self.memo, &self.created)?;
 
-        Ok((now, self_canister, caller, token))
+        Ok((now, self_canister, caller, token.fee))
     }
 }
 
@@ -71,7 +57,7 @@ pub async fn inner_token_withdraw(
     push: bool,
 ) -> Result<candid::Nat, BusinessError> {
     // 1. check args
-    let (now, self_canister, caller, token) = args.check_args()?;
+    let (now, self_canister, caller, fee) = args.check_args()?;
 
     // 2. some value
     let fee_tokens = vec![];
@@ -96,12 +82,11 @@ pub async fn inner_token_withdraw(
             let service_icrc2 = crate::services::icrc2::Service(args.token);
 
             // ? 1. transfer token to user
-            let fee = args.fee.unwrap_or(token.fee.clone());
             let transfer_arg = crate::services::icrc2::TransferArg {
                 from_subaccount: None,
                 to: args.to,
                 amount: args.withdraw_amount_without_fee.clone(),
-                fee: Some(fee.clone()), // withdraw action should care fee
+                fee: Some(fee.clone()),
                 memo: None,
                 created_at_time: None,
             };
@@ -110,7 +95,7 @@ pub async fn inner_token_withdraw(
                 args.token.to_string(),
                 display_account(&transfer_arg.to),
                 transfer_arg.amount.to_string(),
-                token.fee.to_string()
+                fee
             );
             let height = service_icrc2.icrc_1_transfer(transfer_arg).await??;
 

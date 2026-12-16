@@ -6,6 +6,14 @@ use crate::types::{Business, with_state};
 
 use super::check_token_pair_args;
 
+/// Only user-supplied recipients are checked. Intermediate pool accounts are chosen by the router.
+pub fn check_to_account(to: &Account, self_canister: &SelfCanister) -> Result<(), BusinessError> {
+    if to.owner == self_canister.id() {
+        return Err(BusinessError::Swap("INVALID_TO".into()));
+    }
+    Ok(())
+}
+
 // for pool exist checking and lock accounts
 pub fn check_pool(
     swap_pair: &SwapTokenPair,

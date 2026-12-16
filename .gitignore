@@ -1,5 +1,6 @@
 .DS_Store
 target/
+/artifacts/
 .dfx/
 source_opt.wasm
 # source_opt.wasm.gz

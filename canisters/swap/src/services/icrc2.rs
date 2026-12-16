@@ -483,7 +483,7 @@ impl Service {
             .await?
             .candid()?)
     }
-    pub async fn icrc_1_transfer(&self, arg0: TransferArg) -> CallResult<Result_> {
+    pub async fn icrc_1_transfer(&self, arg0: TransferArg) -> Result<Result_, ic_cdk::call::Error> {
         Ok(ic_cdk::call::Call::unbounded_wait(self.0, "icrc1_transfer")
             .with_arg(arg0)
             .await?
@@ -509,7 +509,7 @@ impl Service {
             .await?
             .candid()?)
     }
-    pub async fn icrc_2_transfer_from(&self, arg0: TransferFromArgs) -> CallResult<Result3> {
+    pub async fn icrc_2_transfer_from(&self, arg0: TransferFromArgs) -> Result<Result3, ic_cdk::call::Error> {
         Ok(ic_cdk::call::Call::unbounded_wait(self.0, "icrc2_transfer_from")
             .with_arg(arg0)
             .await?

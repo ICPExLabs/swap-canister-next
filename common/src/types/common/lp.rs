@@ -50,6 +50,14 @@ impl PoolLp {
         }
     }
 
+    /// Minimum supply when opening a pool or leaving it partially funded.
+    pub fn get_minimum_liquidity(&self) -> &Nat {
+        match self {
+            PoolLp::InnerLP(inner_lp) => &inner_lp.minimum_liquidity,
+            PoolLp::OuterLP(outer_lp) => &outer_lp.minimum_liquidity,
+        }
+    }
+
     pub fn get_decimals(&self) -> u8 {
         match self {
             PoolLp::InnerLP(inner_lp) => inner_lp.decimals,

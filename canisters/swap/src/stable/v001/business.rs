@@ -2,6 +2,10 @@ use super::super::business::*;
 use super::types::*;
 
 impl Business for InnerState {
+    fn pending_deposits(&self) -> &PendingDeposits {
+        &self.pending_deposits
+    }
+
     fn business_updated(&self) -> u64 {
         self.business_data.updated.into_inner()
     }
@@ -226,6 +230,10 @@ impl Business for InnerState {
 #[allow(clippy::unwrap_used)] // ? allow rollback
 #[allow(clippy::expect_used)] // ? allow rollback
 impl MutableBusiness for InnerState {
+    fn pending_deposits_mut(&mut self) -> &mut PendingDeposits {
+        &mut self.pending_deposits
+    }
+
     // ======================== config ========================
 
     // fee to

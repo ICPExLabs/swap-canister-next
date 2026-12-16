@@ -20,6 +20,10 @@ pub(super) mod immutable {
     pub trait Business:
         Pausable<PauseReason> + ParsePermission + Permissable<Permission> + Schedulable + ScheduleTask + StableHeap
     {
+        fn pending_deposits(&self) -> &PendingDeposits {
+            ic_cdk::trap("Not supported operation by this version.")
+        }
+
         fn business_updated(&self) -> u64 {
             ic_cdk::trap("Not supported operation by this version.")
         }
@@ -209,6 +213,10 @@ pub(super) mod immutable {
 
     // Business
     impl Business for State {
+        fn pending_deposits(&self) -> &PendingDeposits {
+            self.get().pending_deposits()
+        }
+
         fn business_updated(&self) -> u64 {
             self.get().business_updated()
         }
@@ -411,6 +419,10 @@ pub(super) mod mutable {
     #[allow(clippy::expect_used)] // ? allow rollback
     #[allow(unused_variables)]
     pub trait MutableBusiness: Business {
+        fn pending_deposits_mut(&mut self) -> &mut PendingDeposits {
+            ic_cdk::trap("Not supported operation by this version.")
+        }
+
         // ======================== config ========================
 
         // fee to
@@ -682,6 +694,10 @@ pub(super) mod mutable {
 
     // Business
     impl MutableBusiness for State {
+        fn pending_deposits_mut(&mut self) -> &mut PendingDeposits {
+            self.get_mut().pending_deposits_mut()
+        }
+
         // ======================== config ========================
 
         // fee to

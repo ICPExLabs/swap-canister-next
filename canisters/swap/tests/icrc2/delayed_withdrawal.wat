@@ -1,0 +1,23 @@
+;; Test double for the unrelated withdrawal ledger. Wait for one round trip to
+;; the swap canister before rejecting, so that its lock spans a timer callback.
+(module
+  (import "ic0" "msg_caller_size" (func $size (result i32)))
+  (import "ic0" "msg_caller_copy" (func $caller (param i32 i32 i32)))
+  (import "ic0" "call_new" (func $new (param i32 i32 i32 i32 i32 i32 i32 i32)))
+  (import "ic0" "call_data_append" (func $append (param i32 i32)))
+  (import "ic0" "call_perform" (func $send (result i32)))
+  (import "ic0" "msg_reject" (func $reject (param i32 i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 32) "wallet_balance")
+  (data (i32.const 48) "DIDL\00\00")
+  (data (i32.const 64) "delayed withdrawal")
+  (table 1 funcref)
+  (elem (i32.const 0) $done)
+  (func $done (param i32)
+    (call $reject (i32.const 64) (i32.const 18)))
+  (func (export "canister_update icrc1_transfer")
+    (call $caller (i32.const 0) (i32.const 0) (call $size))
+    (call $new (i32.const 0) (call $size) (i32.const 32) (i32.const 14)
+               (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+    (call $append (i32.const 48) (i32.const 6))
+    (if (call $send) (then unreachable))))

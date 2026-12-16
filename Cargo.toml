@@ -60,5 +60,6 @@ futures = "0.3"
 num-traits = { version = "0.2.19" }
 
 # [dev-dependencies]
-pocket-ic = "10.0.0"
+pocket-ic = "15.0.0"
+wat = "1"
 # serde_bytes = "0.11.17"

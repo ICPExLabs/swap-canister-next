@@ -25,6 +25,7 @@ impl CheckArgs for TokenPairLiquidityAddArgs {
 
         // check owner
         let (self_canister, caller) = check_caller(&self.from.owner)?;
+        check_to_account(&self.to, &self_canister)?;
 
         // check pool
         let (pa, fee_tokens, required) = check_pool(&self.swap_pair, &self_canister, Some(&self.to))?;
@@ -39,6 +40,7 @@ impl CheckArgs for TokenPairLiquidityAddArgs {
             amount_b_desired: self.amount_desired.1.clone(),
             amount_a_min: self.amount_min.0.clone(),
             amount_b_min: self.amount_min.1.clone(),
+            liquidity_min: self.liquidity_min.clone(),
             to: self.to,
         };
 

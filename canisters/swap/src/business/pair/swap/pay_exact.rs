@@ -33,6 +33,7 @@ pub(super) fn check_pay_exact(
 
     // check owner
     let (self_canister, caller) = check_caller(&args.from.owner)?;
+    check_to_account(&args.to, &self_canister)?;
 
     // check pools
     let mut pas = vec![];

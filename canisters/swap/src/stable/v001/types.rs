@@ -46,6 +46,7 @@ mod blockchain;
 mod fee_to;
 mod maintain;
 mod pair;
+mod pending_deposit;
 mod request;
 mod token;
 
@@ -59,6 +60,7 @@ pub use fee_to::*;
 pub use maintain::*;
 #[allow(unused)]
 pub use pair::*;
+pub use pending_deposit::*;
 #[allow(unused)]
 pub use request::*;
 #[allow(unused)]
@@ -100,6 +102,8 @@ pub struct InnerState {
 
     pub token_pairs: TokenPairs, // Business data, Record transaction pair data //  ? Heap memory Serialization Stable memory
     pub token_balances: TokenBalances, // Business data, Record account balance data //  ? Heap memory Serialization Stable memory
+    #[serde(default)]
+    pub pending_deposits: PendingDeposits,
 }
 
 impl Default for InnerState {
@@ -118,6 +122,7 @@ impl Default for InnerState {
 
             token_pairs: Default::default(),
             token_balances: Default::default(),
+            pending_deposits: Default::default(),
         }
     }
 }
@@ -137,6 +142,7 @@ const MEMORY_ID_SWAP_WASM_MODULE: MemoryId = MemoryId::new(17); // token blocks
 
 const MEMORY_ID_TOKEN_PAIRS: MemoryId = MemoryId::new(24); // token pairs
 const MEMORY_ID_TOKEN_BALANCES: MemoryId = MemoryId::new(25); // token balances
+const MEMORY_ID_PENDING_DEPOSITS: MemoryId = MemoryId::new(26);
 
 fn init_request_traces() -> StableBTreeMap<RequestIndex, RequestTrace> {
     stable::init_map_data(MEMORY_ID_REQUEST_TRACES)

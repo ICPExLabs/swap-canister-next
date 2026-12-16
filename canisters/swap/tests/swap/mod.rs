@@ -545,6 +545,7 @@ pub struct TokenPairLiquidityAddArgs {
     pub created: Option<u64>,
     pub from: Account,
     pub memo: Option<serde_bytes::ByteBuf>,
+    pub liquidity_min: Option<candid::Nat>,
     pub deadline: Option<u64>,
     pub amount_desired: (candid::Nat, candid::Nat),
     pub amount_min: (candid::Nat, candid::Nat),
@@ -727,6 +728,32 @@ pub enum PermissionUpdatedArg {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
+pub enum DepositStatus {
+    CheckTransfer,
+    Refunding {
+        height: candid::Nat,
+        started_at: u64,
+    },
+    CheckRefund {
+        height: candid::Nat,
+        started_at: u64,
+    },
+    PendingCredit {
+        height: candid::Nat,
+        retries: u8,
+        retry_at: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
+pub struct PendingDeposit {
+    pub id: u64,
+    pub fee: candid::Nat,
+    pub deposit: TokenDepositArgWithMeta,
+    pub status: DepositStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, CandidType, Deserialize)]
 pub struct TokenDepositArgWithMeta {
     pub arg: DepositToken,
     pub now: u64,
@@ -783,6 +810,7 @@ pub struct TokenPairLiquidityAddArg {
     pub self_canister: Principal,
     pub from: Account,
     pub amount_b_desired: candid::Nat,
+    pub liquidity_min: Option<candid::Nat>,
     pub amount_a_desired: candid::Nat,
     pub amount_b_min: candid::Nat,
 }
@@ -1029,6 +1057,18 @@ impl Service<'_> {
         Ok(result)
     }
 
+    fn update_call_multi<R: for<'de> candid::utils::ArgumentDecoder<'de>>(
+        &self,
+        method: &str,
+        payload: Vec<u8>,
+    ) -> Result<R> {
+        let response = self
+            .pocket
+            .pic
+            .update_call(self.pocket.canister_id, self.sender, method, payload)?;
+        Ok(decode_args(&response).unwrap())
+    }
+
     // ======================= common apis =======================
 
     pub fn get_candid_interface_tmp_hack(&self) -> Result<String> {
@@ -1128,21 +1168,13 @@ impl Service<'_> {
         &self,
         arg0: TokenPairLiquidityRemoveArgs,
     ) -> Result<(TokenPairLiquidityRemoveResult, Option<ManyTokenChangedResult>)> {
-        let response = self.pocket.pic.update_call(
-            self.pocket.canister_id,
-            self.sender,
-            "pair_liquidity_remove_and_withdraw",
-            encode_one(arg0).unwrap(),
-        )?;
-        let result = decode_args(response.as_slice()).unwrap();
-        Ok(result)
-        // self.update_call("pair_liquidity_remove_and_withdraw", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_liquidity_remove_and_withdraw", encode_one(arg0).unwrap())
     }
     pub fn pair_liquidity_remove_and_withdraw_async(
         &self,
         arg0: TokenPairLiquidityRemoveArgs,
     ) -> Result<(TokenPairLiquidityRemoveResult, Option<ManyTokenChangedResult>)> {
-        self.update_call("pair_liquidity_remove_and_withdraw_async", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_liquidity_remove_and_withdraw_async", encode_one(arg0).unwrap())
     }
     pub fn pair_query(&self, arg0: TokenPairPool) -> Result<Option<MarketMakerView>> {
         self.query_call("pair_query", encode_one(arg0).unwrap())
@@ -1185,15 +1217,7 @@ impl Service<'_> {
         Option<TokenPairSwapTokensResult>,
         Option<TokenChangedResult>,
     )> {
-        let response = self.pocket.pic.update_call(
-            self.pocket.canister_id,
-            self.sender,
-            "pair_swap_with_deposit_and_withdraw",
-            encode_one(arg0).unwrap(),
-        )?;
-        let result = decode_args(response.as_slice()).unwrap();
-        Ok(result)
-        // self.update_call("pair_swap_with_deposit_and_withdraw", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_swap_with_deposit_and_withdraw", encode_one(arg0).unwrap())
     }
     pub fn pair_swap_with_deposit_and_withdraw_async(
         &self,
@@ -1203,7 +1227,7 @@ impl Service<'_> {
         Option<TokenPairSwapTokensResult>,
         Option<TokenChangedResult>,
     )> {
-        self.update_call("pair_swap_with_deposit_and_withdraw_async", encode_one(arg0).unwrap())
+        self.update_call_multi("pair_swap_with_deposit_and_withdraw_async", encode_one(arg0).unwrap())
     }
     pub fn pairs_query(&self) -> Result<Vec<(TokenPairPool, MarketMakerView)>> {
         self.query_call("pairs_query", Encode!(&()).unwrap())
@@ -1296,6 +1320,9 @@ impl Service<'_> {
     }
     pub fn token_deposit(&self, arg0: TokenDepositArgs, arg1: Option<u8>) -> Result<TokenChangedResult> {
         self.update_call("token_deposit", encode_args((&arg0, &arg1)).unwrap())
+    }
+    pub fn token_pending_deposits(&self, after: u64) -> Result<Vec<PendingDeposit>> {
+        self.query_call("token_pending_deposits", encode_one(after).unwrap())
     }
     pub fn token_query(&self, arg0: Principal) -> Result<Option<TokenInfo>> {
         self.query_call("token_query", encode_one(arg0).unwrap())

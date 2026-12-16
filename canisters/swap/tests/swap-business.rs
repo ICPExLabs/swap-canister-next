@@ -2,8 +2,7 @@
 use std::str::FromStr;
 
 use candid::{Nat, Principal, encode_one};
-use ic_cdk::management_canister::CanisterSettings;
-use pocket_ic::PocketIc;
+use pocket_ic::{CanisterSettings, CreateCanisterParams, CreateCanisterPlacement, PocketIc};
 
 mod archive_swap;
 mod archive_token;
@@ -63,13 +62,19 @@ fn test_swap_business_apis() {
     pic.add_cycles(canister_id, 20_000_000_000_000);
     pic.install_canister(canister_id, WASM_MODULE.to_vec(), encode_one(Some(InitArgs::V1(InitArgV1 { maintainers: None, schedule: None, current_archiving_token: Some(CurrentArchiving { canister_id: archive_token_canister_id, length: 0, max_length: 100_000_000, block_height_offset: 0 }), current_archiving_swap: Some(CurrentArchiving { canister_id: archive_swap_canister_id, length: 0, max_length: 100_000_000, block_height_offset: 0 }) }))).unwrap(), Some(default_identity));
 
-    pic.create_canister_with_id(Some(default_identity), Some(CanisterSettings { controllers: Some(vec![default_identity, canister_id]), ..CanisterSettings::default() }), archive_token_canister_id).unwrap();
-    pic.add_cycles(archive_token_canister_id, INIT_CYCLES);
+    let archive_params = |id| CreateCanisterParams {
+        cycles: Some(INIT_CYCLES),
+        settings: Some(CanisterSettings {
+            controllers: Some(vec![default_identity, canister_id]),
+            ..CanisterSettings::default()
+        }),
+        placement: Some(CreateCanisterPlacement::CanisterId(id)),
+    };
+    pic.create_canister_with_params(Some(default_identity), archive_params(archive_token_canister_id)).unwrap();
     pic.install_canister(archive_token_canister_id, ARCHIVE_TOKEN_WASM_MODULE.to_vec(), encode_one(Some(archive_token::InitArgs::V1(archive_token::InitArgV1{ maintainers: Some(vec![default_identity]), block_offset: None, host_canister_id: Some(canister_id), max_memory_size_bytes: None }))).unwrap(), Some(default_identity));
     #[allow(unused)] let archive_token = archive_token::PocketedCanisterId::new(archive_token_canister_id, &pic);
 
-    pic.create_canister_with_id(Some(default_identity), Some(CanisterSettings { controllers: Some(vec![default_identity, canister_id]), ..CanisterSettings::default() }), archive_swap_canister_id).unwrap();
-    pic.add_cycles(archive_swap_canister_id, INIT_CYCLES);
+    pic.create_canister_with_params(Some(default_identity), archive_params(archive_swap_canister_id)).unwrap();
     pic.install_canister(archive_swap_canister_id, ARCHIVE_SWAP_WASM_MODULE.to_vec(), encode_one(Some(archive_swap::InitArgs::V1(archive_swap::InitArgV1{ maintainers: None, block_offset: None, host_canister_id: Some(canister_id), max_memory_size_bytes: None }))).unwrap(), Some(default_identity));
     #[allow(unused)] let archive_swap = archive_swap::PocketedCanisterId::new(archive_swap_canister_id, &pic);
 
@@ -221,8 +226,8 @@ fn test_swap_business_apis() {
     assert_tokens_balance(alice.tokens_balance_of(Account { owner: canister_id, subaccount: Some(token_ck_eth_token_ck_usdt_subaccount.clone().into()) }).unwrap(), vec![(token_ck_eth_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
 
     // 🚩 2.2 business pair liquidity add
-    assert_eq!(alice.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(1), nat(1)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::NotOwner(default_identity)));
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::InsufficientBalance{ token: token_ck_usdt_canister_id, balance: nat(0) }));
+    assert_eq!(alice.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(1), nat(1)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::NotOwner(default_identity)));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::InsufficientBalance{ token: token_ck_usdt_canister_id, balance: nat(0) }));
     assert_eq!(token_ck_usdt.sender(default_identity).icrc2_approve(icrc2::ApproveArgs::new(icrc2_account(canister_id), nat(900_000_000_000))).unwrap(), icrc2::Result2::Ok(nat(1)));
     assert_eq!(default.token_deposit(TokenDepositArgs { token: token_ck_usdt_canister_id, from: account(default_identity), deposit_amount_without_fee: nat(800_000_000_000), to: account(default_identity), fee: None, created: None, memo: None }, None).unwrap(), TokenChangedResult::Ok(nat(2)));
     pic.tick(); // 🕰︎
@@ -238,7 +243,7 @@ fn test_swap_business_apis() {
     assert_eq!(default.block_token_get(6).unwrap_err().reject_message.contains("invalid block height"), true); // 👁︎
     assert_eq!(archive_swap.sender(default_identity).get_block(1).unwrap(), None); // 👁︎
     assert_eq!(default.block_swap_get(1).unwrap_err().reject_message.contains("invalid block height"), true); // 👁︎
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(894_427_190_999_915), amount: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(894_427_190_999_915), amount: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)) }));
     pic.tick(); // 🕰︎
     archive_swap.sender(canister_id).append_blocks(vec![]).unwrap(); // ! BUG
     assert_eq!(default.block_swap_get(1).unwrap(), QuerySwapBlockResult::Archive(archive_swap_canister_id)); // 👁︎
@@ -289,7 +294,7 @@ fn test_swap_business_apis() {
     assert_eq!(default.pair_swap_exact_tokens_for_tokens(TokenPairSwapExactTokensForTokensArgs { from: account(default_identity), amount_in: nat(100_000_000), amount_out_min: nat(100_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), deadline: None, created: None, memo: None }, None).unwrap(), TokenPairSwapTokensResult::Err(BusinessError::Swap("INSUFFICIENT_LIQUIDITY".to_string())));
     assert_tokens_balance(default.tokens_balance_of(account(default_identity)).unwrap(), vec![(token_sns_icx_canister_id, nat(20_000_000_000)), (token_ck_usdt_canister_id, nat(4_000_00_000_000)), (token_sns_icx_token_ck_usdt_dummy_canister_id, nat(0))]);
     assert_tokens_balance(default.tokens_balance_of(swap::Account { owner: canister_id, subaccount: Some(token_sns_icx_token_ck_usdt_subaccount.clone().into()) }).unwrap(), vec![(token_sns_icx_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(10_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(44_721_359_549), amount: (nat(10_000_000_000), nat(200_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(10_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(44_721_359_549), amount: (nat(10_000_000_000), nat(200_000_000_000)) }));
     pic.tick(); // 🕰︎
     archive_swap.sender(canister_id).append_blocks(vec![]).unwrap(); // ! BUG
     assert_eq!(default.block_swap_get(4).unwrap(), QuerySwapBlockResult::Archive(archive_swap_canister_id)); // 👁︎
@@ -388,7 +393,7 @@ fn test_swap_business_apis() {
     assert_eq!(default.request_trace_get(11).unwrap().unwrap().traces[0].1, format!("*TokenPairCreate* `token0:[{}], token1:[{}], amm:swap_v2_0.3%, subaccount:({}), dummyCanisterId:[{}]`", token_sns_icx_canister_id.to_text(), token_ck_eth_canister_id.to_text(), hex::encode(&token_sns_icx_token_ck_eth_subaccount), token_sns_icx_token_ck_eth_dummy_canister_id.to_text())); // 👁︎
     assert_swap_v2_market_maker(&alice.pair_query(TokenPairPool { token0: token_sns_icx_canister_id, token1: token_ck_eth_canister_id, amm: "swap_v2_0.3%".to_string() }).unwrap().unwrap(), SwapV2MarketMakerView { lp: PoolLpView::Inner(InnerLpView { fee: "1_000_000_000".to_string(), decimals: 13, dummy_canister_id: token_sns_icx_token_ck_eth_dummy_canister_id.to_text(), minimum_liquidity: "1_000_000_000_000".to_string(), total_supply: "0".to_string() }), price_cumulative_exponent: 64, block_timestamp_last: 0, reserve0: "0".to_string(), reserve1: "0".to_string(), subaccount: hex::encode(&token_sns_icx_token_ck_eth_subaccount), price1_cumulative_last: "0".to_string(), token0: token_sns_icx_canister_id.to_text(), token1: token_ck_eth_canister_id.to_text(), fee_rate: "3/1000".to_string(), k_last: "0".to_string(), protocol_fee: None, price0_cumulative_last: "0".to_string() });
     assert_tokens_balance(default.tokens_balance_of(account(default_identity)).unwrap(), vec![(token_sns_icx_canister_id, nat(9_897_969_393)), (token_ck_eth_canister_id, nat(1_000_000_000_000_000_000)), (token_sns_icx_token_ck_eth_dummy_canister_id, nat(0))]);
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_eth_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000), nat(100_000_000_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(14_142_135_623_730), amount: (nat(2_000_000_000), nat(100_000_000_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_eth_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000), nat(100_000_000_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(14_142_135_623_730), amount: (nat(2_000_000_000), nat(100_000_000_000_000_000)) }));
     pic.tick(); // 🕰︎
     archive_swap.sender(canister_id).append_blocks(vec![]).unwrap(); // ! BUG
     assert_eq!(default.block_swap_get(11).unwrap(), QuerySwapBlockResult::Archive(archive_swap_canister_id)); // 👁︎
@@ -474,7 +479,10 @@ fn test_swap_business_apis() {
   //assert_tokens_balance(    bob.tokens_balance_of(account(    bob_identity)).unwrap(),                                                                               vec![(token_sns_icx_canister_id, nat(             0)), (token_ck_eth_canister_id, nat(                        0)), (token_ck_usdt_canister_id, nat(              0))]);
     assert_tokens_balance(    bob.tokens_balance_of(account(    bob_identity)).unwrap(),                                                                               vec![(token_sns_icx_canister_id, nat(        18_574)), (token_ck_eth_canister_id, nat(                        0)), (token_ck_usdt_canister_id, nat(              0))]); // +38_574-20_000,
 
+    assert_pool_balances_cover_reserves(&default);
+
     // 🚩 2.6 business pair swap with deposit and withdraw
+    assert_ledger_prechecks(&default, token_sns_icx_canister_id, token_ck_usdt_canister_id);
     assert!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(20_000_000_000_000), amount_out_min: nat(20_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap_err().reject_message.contains("INSUFFICIENT_OUTPUT_AMOUNT: 197_898_643_127")); // 👁︎
     assert!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(2_000_000_000), amount_out_min: nat(20_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap_err().reject_message.contains("INSUFFICIENT_OUTPUT_AMOUNT: 32_448_070_642")); // 👁︎
     assert_eq!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(20_000_000_000_000), amount_out_min: nat(20_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap().0, TokenChangedResult::Err(BusinessError::TransferFromError(TransferFromError::InsufficientAllowance{ allowance: nat(79_999_900_000) }))); // 👁︎
@@ -605,7 +613,17 @@ fn test_swap_business_apis() {
     assert_token_archive_config_replace(default.config_token_block_chain_update(BlockChainArgs::NextArchiveCanisterConfigUpdate(NextArchiveCanisterConfig{ maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10000 })).unwrap(), NextArchiveCanisterConfig { maintainers: Some(vec![default_identity]), max_memory_size_bytes: None, max_length: 1_000 });
     assert_token_block_chain_view(&default.config_token_block_chain_query(BlockChainArgs::BlockChainQuery).unwrap(), BlockChainView { current_archiving: Some(CurrentArchiving { canister_id: archive_token_canister_id, length: 31, max_length: 1_000, block_height_offset: 0 }), latest_block_hash: vec![].into(), archive_config: NextArchiveCanisterConfig { maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10_000 }, next_block_index: 31, archived: vec![] });
     assert_eq!(default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaintainersUpdate{ canister_id: archive_token_canister_id, maintainers: Some(vec![alice_identity]) }).unwrap(), swap::TokenBlockResult::Ok(swap::TokenBlockResponse::ArchivedCanisterMaintainers));
-    assert_eq!(default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_token_canister_id, max_memory_size_bytes: 300 }).unwrap(), swap::TokenBlockResult::Err(BusinessError::CallCanisterError(format!("call rejected: 5 - IC0503: Error from Canister {}: Canister called `ic0.trap` with message: 'Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 3805.'.\nConsider gracefully handling failures from this canister or altering the canister to handle exceptions. See documentation: https://internetcomputer.org/docs/current/references/execution-errors#trapped-explicitly", archive_token_canister_id.to_text()))));
+    match default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate {
+        canister_id: archive_token_canister_id,
+        max_memory_size_bytes: 300,
+    }).unwrap() {
+        swap::TokenBlockResult::Err(BusinessError::CallCanisterError(message)) => {
+            let expected = format!("Error from Canister {archive_token_canister_id}: Canister called `ic0.trap` with message: '\
+                Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 3805.'");
+            assert!(message.contains(&expected), "{message}");
+        }
+        result => panic!("unexpected result: {result:?}"),
+    }
     assert_eq!(default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_token_canister_id, max_memory_size_bytes: 3_000_000 }).unwrap(), swap::TokenBlockResult::Ok(swap::TokenBlockResponse::ArchivedCanisterMaxMemorySizeBytes));
 
     // 🚩 4.1 test archive-token
@@ -623,7 +641,17 @@ fn test_swap_business_apis() {
     assert_swap_archive_config_replace(default.config_swap_block_chain_update(BlockChainArgs::NextArchiveCanisterConfigUpdate(NextArchiveCanisterConfig{ maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10000 })).unwrap(), NextArchiveCanisterConfig { maintainers: None, max_memory_size_bytes: None, max_length: 1_000 });
     assert_swap_block_chain_view(&default.config_swap_block_chain_query(BlockChainArgs::BlockChainQuery).unwrap(), BlockChainView { current_archiving: Some(CurrentArchiving { canister_id: archive_swap_canister_id, length: 24, max_length: 1_000, block_height_offset: 0 }), latest_block_hash: vec![].into(), archive_config: NextArchiveCanisterConfig { maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10_000 }, next_block_index: 24, archived: vec![] });
     assert_eq!(default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaintainersUpdate{ canister_id: archive_swap_canister_id, maintainers: Some(vec![alice_identity]) }).unwrap(), swap::SwapBlockResult::Ok(swap::SwapBlockResponse::ArchivedCanisterMaintainers));
-    assert_eq!(default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_swap_canister_id, max_memory_size_bytes: 300 }).unwrap(), swap::SwapBlockResult::Err(BusinessError::CallCanisterError(format!("call rejected: 5 - IC0503: Error from Canister {}: Canister called `ic0.trap` with message: 'Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 3921.'.\nConsider gracefully handling failures from this canister or altering the canister to handle exceptions. See documentation: https://internetcomputer.org/docs/current/references/execution-errors#trapped-explicitly", archive_swap_canister_id.to_text()))));
+    match default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate {
+        canister_id: archive_swap_canister_id,
+        max_memory_size_bytes: 300,
+    }).unwrap() {
+        swap::SwapBlockResult::Err(BusinessError::CallCanisterError(message)) => {
+            let expected = format!("Error from Canister {archive_swap_canister_id}: Canister called `ic0.trap` with message: '\
+                Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 3921.'");
+            assert!(message.contains(&expected), "{message}");
+        }
+        result => panic!("unexpected result: {result:?}"),
+    }
     assert_eq!(default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_swap_canister_id, max_memory_size_bytes: 3_000_000 }).unwrap(), swap::SwapBlockResult::Ok(swap::SwapBlockResponse::ArchivedCanisterMaxMemorySizeBytes));
 
     // 🚩 5.1 test archive-swap
@@ -651,6 +679,305 @@ fn test_swap_business_apis() {
     assert_eq!(default.schedule_trigger().unwrap(), ());
     assert_eq!(archive_token.sender(default_identity).wallet_balance().unwrap() > nat(INIT_CYCLES as u64), true);
     assert_eq!(archive_swap.sender(default_identity).wallet_balance().unwrap() > nat(INIT_CYCLES as u64), true);
+
+    assert_rejects_system_recipients(&default);
+
+    // The router may still send the intermediate output directly to the next pool.
+    let to = account(bob_identity);
+    let before = default.token_balance_by(token_ck_eth_canister_id, to.clone()).unwrap();
+    let result = default.pair_swap_exact_tokens_for_tokens(TokenPairSwapExactTokensForTokensArgs {
+        from: account(default_identity),
+        to: to.clone(),
+        amount_in: nat(1_000_000),
+        amount_out_min: nat(1),
+        path: vec![
+            SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".into() },
+            SwapTokenPair { token: (token_ck_usdt_canister_id, token_ck_eth_canister_id), amm: "swap_v2_0.3%".into() },
+        ],
+        deadline: None,
+        created: None,
+        memo: None,
+    }, None).unwrap();
+    let TokenPairSwapTokensResult::Ok(success) = result else { panic!("Multi-hop swap failed: {result:?}") };
+    assert_eq!(success.amounts.len(), 3);
+    assert_eq!(default.token_balance_by(token_ck_eth_canister_id, to).unwrap(), before + success.amounts[2].clone());
+    assert_pool_balances_cover_reserves(&default);
+}
+
+fn assert_ledger_prechecks(service: &swap::Service<'_>, input: Principal, output: Principal) {
+    use swap::*;
+
+    let account = Account {
+        owner: service.sender,
+        subaccount: None,
+    };
+    let balances = || {
+        let mut balances = service.tokens_balance_of(account.clone()).unwrap();
+        balances.sort_by_key(|(id, _)| *id);
+        balances
+    };
+    let before = balances();
+    let pools = service.pairs_query_raw().unwrap();
+    let traces = service.request_trace_index_get().unwrap();
+    let input_fee = service.token_query(input).unwrap().unwrap().fee;
+    let output_fee = service.token_query(output).unwrap().unwrap().fee;
+    let withdraw = |token, fee| TokenWithdrawArgs {
+        token,
+        from: account.clone(),
+        to: account.clone(),
+        withdraw_amount_without_fee: 1_000_000u64.into(),
+        fee,
+        memo: None,
+        created: None,
+    };
+    // The lock helper checks the retry limit on entry. Reaching it would trap
+    // instead of returning the expected validation error.
+    let invalid_retries = Some(10);
+    let reject_before_lock = |invalid: TokenWithdrawArgs, error: BusinessError| {
+        assert_eq!(
+            service.token_withdraw(invalid.clone(), invalid_retries).unwrap(),
+            TokenChangedResult::Err(error.clone())
+        );
+        let batch = TokenWithdrawManyArgs {
+            args: vec![withdraw(output, Some(output_fee.clone())), invalid],
+        };
+        assert_eq!(
+            service.token_withdraw_many(batch, invalid_retries).unwrap(),
+            ManyTokenChangedResult::Err(error)
+        );
+    };
+
+    let balance = service.token_balance_of(input, account.clone()).unwrap();
+    let mut exact = withdraw(input, Some(input_fee.clone()));
+    exact.withdraw_amount_without_fee = balance.clone() - input_fee.clone();
+    assert!(
+        service
+            .token_withdraw(exact.clone(), invalid_retries)
+            .unwrap_err()
+            .reject_message
+            .contains("Too many retries")
+    );
+    for fee in [None, Some(input_fee.clone())] {
+        // The balance covers the withdrawal, but falls one unit short of the total.
+        let mut short = withdraw(input, fee);
+        short.withdraw_amount_without_fee = exact.withdraw_amount_without_fee.clone() + 1u64;
+        reject_before_lock(
+            short,
+            BusinessError::InsufficientBalance {
+                token: input,
+                balance: balance.clone(),
+            },
+        );
+    }
+
+    for fee in [0u64, 1] {
+        let bad_fee = Some(Nat::from(fee));
+        let error = BusinessError::BadTransferFee {
+            expected_fee: input_fee.clone(),
+        };
+        let deposit = TokenDepositArgs {
+            token: input,
+            from: account.clone(),
+            to: account.clone(),
+            deposit_amount_without_fee: 1_000_000u64.into(),
+            fee: bad_fee.clone(),
+            memo: None,
+            created: None,
+        };
+        assert_eq!(
+            service.token_deposit(deposit, None).unwrap(),
+            TokenChangedResult::Err(error.clone())
+        );
+        reject_before_lock(withdraw(input, bad_fee.clone()), error);
+
+        // Both entry points must reject either invalid fee before the deposit.
+        for (deposit_fee, withdraw_fee, expected_fee) in [
+            (bad_fee.clone(), None, input_fee.clone()),
+            (Some(input_fee.clone()), bad_fee, output_fee.clone()),
+        ] {
+            let args = TokenPairSwapWithDepositAndWithdrawArgs {
+                from: account.clone(),
+                to: account.clone(),
+                deposit_amount_without_fee: 200_000_000u64.into(),
+                amount_out_min: 20_000_000u64.into(),
+                path: vec![SwapTokenPair {
+                    token: (input, output),
+                    amm: "swap_v2_1%".into(),
+                }],
+                deposit_fee,
+                withdraw_fee,
+                deadline: None,
+                memo: None,
+                created: None,
+            };
+            let rejected = (
+                TokenChangedResult::Err(BusinessError::BadTransferFee { expected_fee }),
+                None,
+                None,
+            );
+            assert_eq!(
+                service.pair_swap_with_deposit_and_withdraw(args.clone()).unwrap(),
+                rejected
+            );
+            assert_eq!(
+                service.pair_swap_with_deposit_and_withdraw_async(args).unwrap(),
+                rejected
+            );
+        }
+    }
+    assert_eq!(balances(), before);
+    assert_eq!(service.pairs_query_raw().unwrap(), pools);
+    assert_eq!(service.request_trace_index_get().unwrap(), traces);
+}
+
+fn assert_pool_balances_cover_reserves(service: &swap::Service<'_>) {
+    use swap::*;
+
+    let pools = service.pairs_query_raw().unwrap();
+    assert_eq!(pools.len(), 3);
+    for (_, MarketMaker::SwapV2(pool)) in pools {
+        let account = Account {
+            owner: service.pocket.canister_id,
+            subaccount: Some(pool.subaccount),
+        };
+        assert!(service.token_balance_by(pool.token0, account.clone()).unwrap() >= pool.reserve0);
+        assert!(service.token_balance_by(pool.token1, account).unwrap() >= pool.reserve1);
+    }
+}
+
+fn assert_rejects_system_recipients(service: &swap::Service<'_>) {
+    use swap::*;
+
+    let pools = service.pairs_query_raw().unwrap();
+    let (pair, MarketMaker::SwapV2(pool)) = &pools[0];
+    let swap_pair = SwapTokenPair {
+        token: (pair.token0, pair.token1),
+        amm: pair.amm.clone(),
+    };
+    let from = Account {
+        owner: service.sender,
+        subaccount: None,
+    };
+    let balances = |account: &Account| {
+        let mut balances = service.tokens_balance_by(account.clone()).unwrap();
+        balances.sort_by_key(|(token, _)| *token);
+        balances
+    };
+    let before = balances(&from);
+    let traces = service.request_trace_index_get().unwrap();
+    let invalid_to = BusinessError::Swap("INVALID_TO".into());
+    for subaccount in [None, Some(pool.subaccount.clone())] {
+        let to = Account {
+            owner: service.pocket.canister_id,
+            subaccount,
+        };
+        let recipient_before = balances(&to);
+        let exact_in = TokenPairSwapExactTokensForTokensArgs {
+            from: from.clone(),
+            to: to.clone(),
+            amount_in: 1_000_000u64.into(),
+            amount_out_min: 1u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let exact_out = TokenPairSwapTokensForExactTokensArgs {
+            from: from.clone(),
+            to: to.clone(),
+            amount_in_max: 1_000_000u64.into(),
+            amount_out: 1u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let loan = TokenPairSwapByLoanArgs {
+            from: from.clone(),
+            to: to.clone(),
+            loan: 20_000u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let rejected_swap = TokenPairSwapTokensResult::Err(invalid_to.clone());
+        assert_eq!(
+            service.pair_swap_exact_tokens_for_tokens(exact_in, None).unwrap(),
+            rejected_swap
+        );
+        assert_eq!(
+            service.pair_swap_tokens_for_exact_tokens(exact_out, None).unwrap(),
+            rejected_swap
+        );
+        assert_eq!(service.pair_swap_by_loan(loan, None).unwrap(), rejected_swap);
+
+        let add = TokenPairLiquidityAddArgs {
+            from: from.clone(),
+            to: to.clone(),
+            swap_pair: swap_pair.clone(),
+            amount_desired: (1_000_000u64.into(), 1_000_000u64.into()),
+            amount_min: Default::default(),
+            liquidity_min: None,
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        assert_eq!(
+            service.pair_liquidity_add(add, None).unwrap(),
+            TokenPairLiquidityAddResult::Err(invalid_to.clone())
+        );
+        let remove = TokenPairLiquidityRemoveArgs {
+            from: from.clone(),
+            to: to.clone(),
+            swap_pair: swap_pair.clone(),
+            liquidity_without_fee: 1_000_000u64.into(),
+            amount_min: Default::default(),
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let rejected_remove = TokenPairLiquidityRemoveResult::Err(invalid_to.clone());
+        assert_eq!(
+            service.pair_liquidity_remove(remove.clone(), None).unwrap(),
+            rejected_remove
+        );
+        assert_eq!(
+            service.pair_liquidity_remove_and_withdraw(remove.clone()).unwrap(),
+            (rejected_remove.clone(), None)
+        );
+        assert_eq!(
+            service.pair_liquidity_remove_and_withdraw_async(remove).unwrap(),
+            (rejected_remove, None)
+        );
+
+        let deposit = TokenPairSwapWithDepositAndWithdrawArgs {
+            from: from.clone(),
+            to: to.clone(),
+            deposit_amount_without_fee: 1_000_000u64.into(),
+            deposit_fee: None,
+            withdraw_fee: None,
+            amount_out_min: 1u64.into(),
+            path: vec![swap_pair.clone()],
+            deadline: None,
+            created: None,
+            memo: None,
+        };
+        let rejected_deposit = (TokenChangedResult::Err(invalid_to.clone()), None, None);
+        assert_eq!(
+            service.pair_swap_with_deposit_and_withdraw(deposit.clone()).unwrap(),
+            rejected_deposit
+        );
+        assert_eq!(
+            service.pair_swap_with_deposit_and_withdraw_async(deposit).unwrap(),
+            rejected_deposit
+        );
+
+        assert_eq!(balances(&from), before);
+        assert_eq!(balances(&to), recipient_before);
+        assert_eq!(service.pairs_query_raw().unwrap(), pools);
+        assert_eq!(service.request_trace_index_get().unwrap(), traces);
+    }
 }
 
 fn deploy_icrc2<'a>(
@@ -943,4 +1270,275 @@ fn assert_swap_get_blocks(view: archive_swap::GetSwapBlocksResult, required: usi
         return assert_eq!(s.blocks.len(), required);
     }
     panic!("Expected GetSwapBlocksResult::Ok, got {view:?}");
+}
+
+#[ignore]
+#[test]
+fn deposit_credit_recovers_after_contention_and_upgrade() {
+    use candid::{decode_one, encode_args};
+    use std::time::Duration;
+    use swap::*;
+
+    let pic = PocketIc::new();
+    let owner = Principal::from_text("2ibo7-dia").unwrap();
+    let recipient = Principal::from_text("uuc56-gyb").unwrap();
+    let token = Principal::from_text("mxzaz-hqaaa-aaaar-qaada-cai").unwrap();
+    let ledger = deploy_icrc2(&pic, owner, token, "ckBTC", 8, 10, vec![(owner, 100_000)], recipient);
+    let other = Principal::from_text("lvfsa-2aaaa-aaaaq-aaeyq-cai").unwrap();
+    let remote = deploy_icrc2(
+        &pic,
+        owner,
+        other,
+        "snsICX",
+        8,
+        100_000,
+        vec![(owner, 10_000_000)],
+        recipient,
+    );
+    let id = pic.create_canister_on_subnet(Some(owner), None, pic.get_subnet(token).unwrap());
+    assert_ne!(pic.get_subnet(id), pic.get_subnet(other));
+    pic.add_cycles(id, INIT_CYCLES);
+    pic.install_canister(
+        id,
+        WASM_MODULE.to_vec(),
+        encode_one(None::<InitArgs>).unwrap(),
+        Some(owner),
+    );
+    let swap = PocketedCanisterId::new(id, &pic);
+    let service = swap.sender(owner);
+    let account = |owner| Account {
+        owner,
+        subaccount: None,
+    };
+    let external = |owner| icrc2::Account {
+        owner,
+        subaccount: None,
+    };
+    let balance = |owner| ledger.sender(owner).icrc1_balance_of(external(owner)).unwrap();
+    let deposit = |to| TokenDepositArgs {
+        token,
+        from: account(owner),
+        to: account(to),
+        deposit_amount_without_fee: 1_000u64.into(),
+        fee: None,
+        created: None,
+        memo: None,
+    };
+
+    assert!(matches!(
+        service.token_deposit(deposit(owner), None).unwrap(),
+        TokenChangedResult::Err(BusinessError::TransferFromError(_))
+    ));
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+    assert!(swap.sender(recipient).token_pending_deposits(0).is_err());
+    assert!(matches!(
+        ledger
+            .sender(owner)
+            .icrc2_approve(icrc2::ApproveArgs::new(external(id), 50_000u64.into()))
+            .unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    assert!(matches!(
+        service.token_deposit(deposit(owner), None).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+
+    assert!(matches!(
+        remote
+            .sender(owner)
+            .icrc2_approve(icrc2::ApproveArgs::new(external(id), 5_000_000u64.into()))
+            .unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    let seed = TokenDepositArgs {
+        token: other,
+        deposit_amount_without_fee: 2_000_000u64.into(),
+        ..deposit(owner)
+    };
+    assert!(matches!(
+        service.token_deposit(seed, None).unwrap(),
+        TokenChangedResult::Ok(_)
+    ));
+
+    // A cross-subnet withdrawal holds the lock when the local deposit gets its receipt.
+    let withdrawal = TokenWithdrawArgs {
+        token: other,
+        from: account(owner),
+        to: account(owner),
+        withdraw_amount_without_fee: 100u64.into(),
+        fee: None,
+        created: None,
+        memo: None,
+    };
+    let submit_withdrawal = || {
+        pic.submit_call(
+            id,
+            owner,
+            "token_withdraw",
+            encode_args((&withdrawal, None::<u8>)).unwrap(),
+        )
+        .unwrap()
+    };
+    let submit_pending = |args: TokenDepositArgs| {
+        let debit = submit_withdrawal();
+        let credit = pic
+            .submit_call(id, owner, "token_deposit", encode_args((args, None::<u8>)).unwrap())
+            .unwrap();
+        let result = decode_one::<TokenChangedResult>(&pic.await_call(credit).unwrap()).unwrap();
+        assert!(
+            matches!(&result, TokenChangedResult::Err(BusinessError::SystemError(msg)) if msg.contains("credit pending")),
+            "{result:?}"
+        );
+        decode_one::<TokenChangedResult>(&pic.await_call(debit).unwrap()).unwrap()
+    };
+    assert!(matches!(submit_pending(deposit(recipient)), TokenChangedResult::Ok(_)));
+    let pending = service.token_pending_deposits(0).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].deposit.arg.to, account(recipient));
+    assert_eq!(pending[0].deposit.caller, owner);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(0u64)
+    );
+    let before = balance(id);
+    assert_eq!(before, Nat::from(2_000u64));
+
+    pic.upgrade_canister(id, WASM_MODULE.to_vec(), encode_one(None::<()>).unwrap(), Some(owner))
+        .unwrap();
+    assert_eq!(service.token_pending_deposits(0).unwrap(), pending);
+    for seconds in [2, 60] {
+        pic.advance_time(Duration::from_secs(seconds));
+        for _ in 0..8 {
+            pic.tick();
+        }
+        assert!(service.token_pending_deposits(0).unwrap().is_empty());
+        assert_eq!(
+            swap.sender(recipient).token_balance(token, None).unwrap(),
+            Nat::from(1_000u64)
+        );
+        assert_eq!(balance(id), before);
+    }
+
+    // Fund a non-default source account. The internal recipient must never receive the refund.
+    let subaccount = Some(serde_bytes::ByteBuf::from(vec![7; 32]));
+    let source = icrc2::Account {
+        owner,
+        subaccount: subaccount.clone(),
+    };
+    let transfer = icrc2::TransferArg {
+        to: source.clone(),
+        amount: 5_000u64.into(),
+        fee: None,
+        memo: None,
+        created_at_time: None,
+        from_subaccount: None,
+    };
+    let reply = pic
+        .update_call(token, owner, "icrc1_transfer", encode_one(transfer).unwrap())
+        .unwrap();
+    assert!(matches!(
+        decode_one::<icrc2::Result_>(&reply).unwrap(),
+        icrc2::Result_::Ok(_)
+    ));
+    let approve = icrc2::ApproveArgs {
+        from_subaccount: subaccount.clone(),
+        ..icrc2::ApproveArgs::new(external(id), 4_000u64.into())
+    };
+    assert!(matches!(
+        ledger.sender(owner).icrc2_approve(approve).unwrap(),
+        icrc2::Result2::Ok(_)
+    ));
+    let slow_ledger = wat::parse_str(include_str!("icrc2/delayed_withdrawal.wat")).unwrap();
+    pic.reinstall_canister(other, slow_ledger, vec![], Some(owner)).unwrap();
+    let check_delay = |result: TokenChangedResult| {
+        assert!(
+            matches!(&result, TokenChangedResult::Err(BusinessError::CallCanisterError(message)) if message.contains("delayed withdrawal")),
+            "{result:?}"
+        );
+    };
+    let source_balance = || ledger.sender(owner).icrc1_balance_of(source.clone()).unwrap();
+    let initial = source_balance();
+    let from = Account { owner, subaccount };
+    check_delay(submit_pending(TokenDepositArgs {
+        from: from.clone(),
+        ..deposit(recipient)
+    }));
+    assert_eq!(source_balance(), initial.clone() - 1_010u64);
+    let keep_locked = || {
+        for (retry, delay) in [1, 2, 4, 8, 16].into_iter().enumerate() {
+            let pending = service.token_pending_deposits(0).unwrap();
+            assert_eq!(pending.len(), 1);
+            assert!(
+                matches!(pending[0].status, DepositStatus::PendingCredit { retries, .. } if retries as usize == retry)
+            );
+            pic.advance_time(Duration::from_secs(delay));
+            let debit = submit_withdrawal();
+            check_delay(decode_one::<TokenChangedResult>(&pic.await_call(debit).unwrap()).unwrap());
+            for _ in 0..5 {
+                pic.tick();
+            }
+        }
+    };
+    keep_locked();
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+    assert_eq!(source_balance(), initial.clone() - 20u64);
+    assert_eq!(balance(id), before);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(1_000u64)
+    );
+
+    // An amount equal to the fee cannot be refunded. Keep it until it can be credited.
+    check_delay(submit_pending(TokenDepositArgs {
+        from,
+        deposit_amount_without_fee: 10u64.into(),
+        ..deposit(recipient)
+    }));
+    keep_locked();
+    assert_eq!(service.token_pending_deposits(0).unwrap().len(), 1);
+    pic.advance_time(Duration::from_secs(61));
+    for _ in 0..8 {
+        pic.tick();
+    }
+    assert!(service.token_pending_deposits(0).unwrap().is_empty());
+    assert_eq!(balance(id), before + 10u64);
+    assert_eq!(source_balance(), initial - 40u64);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(1_010u64)
+    );
+
+    // An undecodable reply is not proof of failure. Neither an uncertain refund nor
+    // an uncertain transfer may resume crediting after another timer or upgrade.
+    check_delay(submit_pending(deposit(recipient)));
+    let missing_receipt = wat::parse_str(
+        r#"(module
+        (import "ic0" "msg_reply" (func $reply))
+        (func (export "canister_update icrc1_transfer") (call $reply))
+        (func (export "canister_update icrc2_transfer_from") (call $reply)))"#,
+    )
+    .unwrap();
+    pic.reinstall_canister(token, missing_receipt, vec![], Some(owner))
+        .unwrap();
+    keep_locked();
+    assert!(matches!(
+        service.token_deposit(deposit(recipient), None).unwrap(),
+        TokenChangedResult::Err(BusinessError::SystemError(message)) if message.contains("ledger outcome unknown")
+    ));
+    let pending = service.token_pending_deposits(0).unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(matches!(pending[0].status, DepositStatus::CheckRefund { .. }));
+    assert!(matches!(pending[1].status, DepositStatus::CheckTransfer));
+    pic.upgrade_canister(id, WASM_MODULE.to_vec(), encode_one(None::<()>).unwrap(), Some(owner))
+        .unwrap();
+    pic.advance_time(Duration::from_secs(120));
+    for _ in 0..8 {
+        pic.tick();
+    }
+    assert_eq!(service.token_pending_deposits(0).unwrap(), pending);
+    assert_eq!(
+        swap.sender(recipient).token_balance(token, None).unwrap(),
+        Nat::from(1_010u64)
+    );
 }

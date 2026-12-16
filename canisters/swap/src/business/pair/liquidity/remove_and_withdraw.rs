@@ -58,6 +58,12 @@ async fn inner_pair_liquidity_remove_and_withdraw(
             );
         }
     };
+    // Check both withdrawal fees before removing liquidity.
+    for token in [&token_a, &token_b] {
+        if let Err(err) = crate::business::token::check_ledger_fee(token, None) {
+            return (Err(err).into(), None);
+        }
+    }
     let withdraw_from = args.to;
 
     // 1. do remove

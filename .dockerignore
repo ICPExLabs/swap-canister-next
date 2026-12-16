@@ -1,0 +1,14 @@
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!common/Cargo.toml
+!common/README.md
+!common/build.rs
+!common/proto/*.proto
+!common/src/**/*.rs
+!canisters/*/Cargo.toml
+!canisters/*/README.md
+!canisters/*/src/**/*.rs
+!canisters/*/sources/source.did
+!scripts/build-wasm.sh

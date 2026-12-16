@@ -2,8 +2,7 @@
 use std::str::FromStr;
 
 use candid::{Nat, Principal, encode_one};
-use ic_cdk::management_canister::CanisterSettings;
-use pocket_ic::PocketIc;
+use pocket_ic::{CanisterSettings, CreateCanisterParams, CreateCanisterPlacement, PocketIc};
 
 mod archive_swap;
 mod archive_token;
@@ -63,13 +62,19 @@ fn test_swap_business_fee_apis() {
     pic.add_cycles(canister_id, 20_000_000_000_000);
     pic.install_canister(canister_id, WASM_MODULE.to_vec(), encode_one(Some(InitArgs::V1(InitArgV1 { maintainers: None, schedule: None, current_archiving_token: Some(CurrentArchiving { canister_id: archive_token_canister_id, length: 0, max_length: 100_000_000, block_height_offset: 0 }), current_archiving_swap: Some(CurrentArchiving { canister_id: archive_swap_canister_id, length: 0, max_length: 100_000_000, block_height_offset: 0 }) }))).unwrap(), Some(default_identity));
 
-    pic.create_canister_with_id(Some(default_identity), Some(CanisterSettings { controllers: Some(vec![default_identity, canister_id]), ..CanisterSettings::default() }), archive_token_canister_id).unwrap();
-    pic.add_cycles(archive_token_canister_id, INIT_CYCLES);
+    let archive_params = |id| CreateCanisterParams {
+        cycles: Some(INIT_CYCLES),
+        settings: Some(CanisterSettings {
+            controllers: Some(vec![default_identity, canister_id]),
+            ..CanisterSettings::default()
+        }),
+        placement: Some(CreateCanisterPlacement::CanisterId(id)),
+    };
+    pic.create_canister_with_params(Some(default_identity), archive_params(archive_token_canister_id)).unwrap();
     pic.install_canister(archive_token_canister_id, ARCHIVE_TOKEN_WASM_MODULE.to_vec(), encode_one(Some(archive_token::InitArgs::V1(archive_token::InitArgV1{ maintainers: Some(vec![default_identity]), block_offset: None, host_canister_id: Some(canister_id), max_memory_size_bytes: None }))).unwrap(), Some(default_identity));
     #[allow(unused)] let archive_token = archive_token::PocketedCanisterId::new(archive_token_canister_id, &pic);
 
-    pic.create_canister_with_id(Some(default_identity), Some(CanisterSettings { controllers: Some(vec![default_identity, canister_id]), ..CanisterSettings::default() }), archive_swap_canister_id).unwrap();
-    pic.add_cycles(archive_swap_canister_id, INIT_CYCLES);
+    pic.create_canister_with_params(Some(default_identity), archive_params(archive_swap_canister_id)).unwrap();
     pic.install_canister(archive_swap_canister_id, ARCHIVE_SWAP_WASM_MODULE.to_vec(), encode_one(Some(archive_swap::InitArgs::V1(archive_swap::InitArgV1{ maintainers: None, block_offset: None, host_canister_id: Some(canister_id), max_memory_size_bytes: None }))).unwrap(), Some(default_identity));
     #[allow(unused)] let archive_swap = archive_swap::PocketedCanisterId::new(archive_swap_canister_id, &pic);
 
@@ -221,8 +226,8 @@ fn test_swap_business_fee_apis() {
     assert_tokens_balance(alice.tokens_balance_of(Account { owner: canister_id, subaccount: Some(token_ck_eth_token_ck_usdt_subaccount.clone().into()) }).unwrap(), vec![(token_ck_eth_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
 
     // 🚩 2.2 business pair liquidity add
-    assert_eq!(alice.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(1), nat(1)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::NotOwner(default_identity)));
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::InsufficientBalance{ token: token_ck_usdt_canister_id, balance: nat(0) }));
+    assert_eq!(alice.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(1), nat(1)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::NotOwner(default_identity)));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Err(BusinessError::InsufficientBalance{ token: token_ck_usdt_canister_id, balance: nat(0) }));
     assert_eq!(token_ck_usdt.sender(default_identity).icrc2_approve(icrc2::ApproveArgs::new(icrc2_account(canister_id), nat(900_000_000_000))).unwrap(), icrc2::Result2::Ok(nat(1)));
     assert_eq!(default.token_deposit(TokenDepositArgs { token: token_ck_usdt_canister_id, from: account(default_identity), deposit_amount_without_fee: nat(800_000_000_000), to: account(default_identity), fee: None, created: None, memo: None }, None).unwrap(), TokenChangedResult::Ok(nat(2)));
     pic.tick(); // 🕰︎
@@ -238,7 +243,7 @@ fn test_swap_business_fee_apis() {
     assert_eq!(default.block_token_get(6).unwrap_err().reject_message.contains("invalid block height"), true); // 👁︎
     assert_eq!(archive_swap.sender(default_identity).get_block(1).unwrap(), None); // 👁︎
     assert_eq!(default.block_swap_get(1).unwrap_err().reject_message.contains("invalid block height"), true); // 👁︎
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(894_427_190_999_915), amount: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_ck_eth_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(894_427_190_999_915), amount: (nat(2_000_000_000_000_000_000), nat(400_000_000_000)) }));
     pic.tick(); // 🕰︎
     archive_swap.sender(canister_id).append_blocks(vec![]).unwrap(); // ! BUG
     assert_eq!(default.block_swap_get(1).unwrap(), QuerySwapBlockResult::Archive(archive_swap_canister_id)); // 👁︎
@@ -289,7 +294,7 @@ fn test_swap_business_fee_apis() {
     assert_eq!(default.pair_swap_exact_tokens_for_tokens(TokenPairSwapExactTokensForTokensArgs { from: account(default_identity), amount_in: nat(100_000_000), amount_out_min: nat(100_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), deadline: None, created: None, memo: None }, None).unwrap(), TokenPairSwapTokensResult::Err(BusinessError::Swap("INSUFFICIENT_LIQUIDITY".to_string())));
     assert_tokens_balance(default.tokens_balance_of(account(default_identity)).unwrap(), vec![(token_sns_icx_canister_id, nat(20_000_000_000)), (token_ck_usdt_canister_id, nat(4_000_00_000_000)), (token_sns_icx_token_ck_usdt_dummy_canister_id, nat(0))]);
     assert_tokens_balance(default.tokens_balance_of(swap::Account { owner: canister_id, subaccount: Some(token_sns_icx_token_ck_usdt_subaccount.clone().into()) }).unwrap(), vec![(token_sns_icx_canister_id, nat(0)), (token_ck_usdt_canister_id, nat(0)), (token_ck_eth_token_ck_usdt_dummy_canister_id, nat(0))]);
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(10_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(44_721_359_549), amount: (nat(10_000_000_000), nat(200_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(10_000_000_000), nat(200_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(44_721_359_549), amount: (nat(10_000_000_000), nat(200_000_000_000)) }));
     pic.tick(); // 🕰︎
     archive_swap.sender(canister_id).append_blocks(vec![]).unwrap(); // ! BUG
     assert_eq!(default.block_swap_get(4).unwrap(), QuerySwapBlockResult::Archive(archive_swap_canister_id)); // 👁︎
@@ -388,7 +393,7 @@ fn test_swap_business_fee_apis() {
     assert_eq!(default.request_trace_get(11).unwrap().unwrap().traces[0].1, format!("*TokenPairCreate* `token0:[{}], token1:[{}], amm:swap_v2_0.3%, subaccount:({}), dummyCanisterId:[{}]`", token_sns_icx_canister_id.to_text(), token_ck_eth_canister_id.to_text(), hex::encode(&token_sns_icx_token_ck_eth_subaccount), token_sns_icx_token_ck_eth_dummy_canister_id.to_text())); // 👁︎
     assert_swap_v2_market_maker(&alice.pair_query(TokenPairPool { token0: token_sns_icx_canister_id, token1: token_ck_eth_canister_id, amm: "swap_v2_0.3%".to_string() }).unwrap().unwrap(), SwapV2MarketMakerView { lp: PoolLpView::Inner(InnerLpView { fee: "1_000_000_000".to_string(), decimals: 13, dummy_canister_id: token_sns_icx_token_ck_eth_dummy_canister_id.to_text(), minimum_liquidity: "1_000_000_000_000".to_string(), total_supply: "0".to_string() }), price_cumulative_exponent: 64, block_timestamp_last: 0, reserve0: "0".to_string(), reserve1: "0".to_string(), subaccount: hex::encode(&token_sns_icx_token_ck_eth_subaccount), price1_cumulative_last: "0".to_string(), token0: token_sns_icx_canister_id.to_text(), token1: token_ck_eth_canister_id.to_text(), fee_rate: "3/1000".to_string(), k_last: "0".to_string(), protocol_fee: Some("1/6".to_string()), price0_cumulative_last: "0".to_string() });
     assert_tokens_balance(default.tokens_balance_of(account(default_identity)).unwrap(), vec![(token_sns_icx_canister_id, nat(9_897_969_393)), (token_ck_eth_canister_id, nat(1_000_000_000_000_000_000)), (token_sns_icx_token_ck_eth_dummy_canister_id, nat(0))]);
-    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_eth_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000), nat(100_000_000_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(14_142_135_623_730), amount: (nat(2_000_000_000), nat(100_000_000_000_000_000)) }));
+    assert_eq!(default.pair_liquidity_add(TokenPairLiquidityAddArgs { liquidity_min: None, swap_pair: SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_eth_canister_id), amm: "swap_v2_0.3%".to_string() }, from: account(default_identity), to: account(default_identity), amount_desired: (nat(2_000_000_000), nat(100_000_000_000_000_000)), amount_min: (nat(1), nat(1)), deadline:None, created: None, memo: None}, None).unwrap(), TokenPairLiquidityAddResult::Ok(TokenPairLiquidityAddSuccess { liquidity: nat(14_142_135_623_730), amount: (nat(2_000_000_000), nat(100_000_000_000_000_000)) }));
     pic.tick(); // 🕰︎
     archive_swap.sender(canister_id).append_blocks(vec![]).unwrap(); // ! BUG
     assert_eq!(default.block_swap_get(11).unwrap(), QuerySwapBlockResult::Archive(archive_swap_canister_id)); // 👁︎
@@ -605,7 +610,17 @@ fn test_swap_business_fee_apis() {
     assert_token_archive_config_replace(default.config_token_block_chain_update(BlockChainArgs::NextArchiveCanisterConfigUpdate(NextArchiveCanisterConfig{ maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10000 })).unwrap(), NextArchiveCanisterConfig { maintainers: Some(vec![default_identity]), max_memory_size_bytes: None, max_length: 1_000 });
     assert_token_block_chain_view(&default.config_token_block_chain_query(BlockChainArgs::BlockChainQuery).unwrap(), BlockChainView { current_archiving: Some(CurrentArchiving { canister_id: archive_token_canister_id, length: 33, max_length: 1_000, block_height_offset: 0 }), latest_block_hash: vec![].into(), archive_config: NextArchiveCanisterConfig { maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10_000 }, next_block_index: 33, archived: vec![] });
     assert_eq!(default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaintainersUpdate{ canister_id: archive_token_canister_id, maintainers: Some(vec![alice_identity]) }).unwrap(), swap::TokenBlockResult::Ok(swap::TokenBlockResponse::ArchivedCanisterMaintainers));
-    assert_eq!(default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_token_canister_id, max_memory_size_bytes: 300 }).unwrap(), swap::TokenBlockResult::Err(BusinessError::CallCanisterError(format!("call rejected: 5 - IC0503: Error from Canister {}: Canister called `ic0.trap` with message: 'Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 4111.'.\nConsider gracefully handling failures from this canister or altering the canister to handle exceptions. See documentation: https://internetcomputer.org/docs/current/references/execution-errors#trapped-explicitly", archive_token_canister_id.to_text()))));
+    match default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate {
+        canister_id: archive_token_canister_id,
+        max_memory_size_bytes: 300,
+    }).unwrap() {
+        swap::TokenBlockResult::Err(BusinessError::CallCanisterError(message)) => {
+            let expected = format!("Error from Canister {archive_token_canister_id}: Canister called `ic0.trap` with message: '\
+                Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 4111.'");
+            assert!(message.contains(&expected), "{message}");
+        }
+        result => panic!("unexpected result: {result:?}"),
+    }
     assert_eq!(default.config_token_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_token_canister_id, max_memory_size_bytes: 3_000_000 }).unwrap(), swap::TokenBlockResult::Ok(swap::TokenBlockResponse::ArchivedCanisterMaxMemorySizeBytes));
 
     // 🚩 4.1 test archive-token
@@ -623,7 +638,17 @@ fn test_swap_business_fee_apis() {
     assert_swap_archive_config_replace(default.config_swap_block_chain_update(BlockChainArgs::NextArchiveCanisterConfigUpdate(NextArchiveCanisterConfig{ maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10000 })).unwrap(), NextArchiveCanisterConfig { maintainers: None, max_memory_size_bytes: None, max_length: 1_000 });
     assert_swap_block_chain_view(&default.config_swap_block_chain_query(BlockChainArgs::BlockChainQuery).unwrap(), BlockChainView { current_archiving: Some(CurrentArchiving { canister_id: archive_swap_canister_id, length: 25, max_length: 1_000, block_height_offset: 0 }), latest_block_hash: vec![].into(), archive_config: NextArchiveCanisterConfig { maintainers: Some(vec![bob_identity]), max_memory_size_bytes: Some(2_000_000), max_length: 10_000 }, next_block_index: 25, archived: vec![] });
     assert_eq!(default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaintainersUpdate{ canister_id: archive_swap_canister_id, maintainers: Some(vec![alice_identity]) }).unwrap(), swap::SwapBlockResult::Ok(swap::SwapBlockResponse::ArchivedCanisterMaintainers));
-    assert_eq!(default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_swap_canister_id, max_memory_size_bytes: 300 }).unwrap(), swap::SwapBlockResult::Err(BusinessError::CallCanisterError(format!("call rejected: 5 - IC0503: Error from Canister {}: Canister called `ic0.trap` with message: 'Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 4099.'.\nConsider gracefully handling failures from this canister or altering the canister to handle exceptions. See documentation: https://internetcomputer.org/docs/current/references/execution-errors#trapped-explicitly", archive_swap_canister_id.to_text()))));
+    match default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate {
+        canister_id: archive_swap_canister_id,
+        max_memory_size_bytes: 300,
+    }).unwrap() {
+        swap::SwapBlockResult::Err(BusinessError::CallCanisterError(message)) => {
+            let expected = format!("Error from Canister {archive_swap_canister_id}: Canister called `ic0.trap` with message: '\
+                Cannot set max_memory_size_bytes to 300, because it is lower than total_block_size 4099.'");
+            assert!(message.contains(&expected), "{message}");
+        }
+        result => panic!("unexpected result: {result:?}"),
+    }
     assert_eq!(default.config_swap_block_chain_update(BlockChainArgs::ArchivedCanisterMaxMemorySizeBytesUpdate{ canister_id: archive_swap_canister_id, max_memory_size_bytes: 3_000_000 }).unwrap(), swap::SwapBlockResult::Ok(swap::SwapBlockResponse::ArchivedCanisterMaxMemorySizeBytes));
 
     // 🚩 5.1 test archive-swap

@@ -9,6 +9,7 @@ pub struct TokenPairLiquidityAddArgs {
     pub swap_pair: SwapTokenPair,
     pub amount_desired: (Nat, Nat),
     pub amount_min: (Nat, Nat),
+    pub liquidity_min: Option<Nat>,
     pub to: Account,
     pub deadline: Option<Deadline>,
 
