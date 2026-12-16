@@ -1,8 +1,7 @@
 //! https://github.com/dfinity/pocketic
 
 use candid::{Nat, Principal, encode_one};
-use ic_cdk::management_canister::CanisterSettings;
-use pocket_ic::PocketIc;
+use pocket_ic::{CanisterSettings, CreateCanisterParams, CreateCanisterPlacement, PocketIc};
 
 mod archive_swap;
 mod archive_token;
@@ -56,13 +55,19 @@ fn test_swap_business_to_apis() {
     pic.add_cycles(canister_id, 20_000_000_000_000);
     pic.install_canister(canister_id, WASM_MODULE.to_vec(), encode_one(Some(InitArgs::V1(InitArgV1 { maintainers: None, schedule: None, current_archiving_token: Some(CurrentArchiving { canister_id: archive_token_canister_id, length: 0, max_length: 100_000_000, block_height_offset: 0 }), current_archiving_swap: Some(CurrentArchiving { canister_id: archive_swap_canister_id, length: 0, max_length: 100_000_000, block_height_offset: 0 }) }))).unwrap(), Some(default_identity));
 
-    pic.create_canister_with_id(Some(default_identity), Some(CanisterSettings { controllers: Some(vec![default_identity, canister_id]), ..CanisterSettings::default() }), archive_token_canister_id).unwrap();
-    pic.add_cycles(archive_token_canister_id, INIT_CYCLES);
+    let archive_params = |id| CreateCanisterParams {
+        cycles: Some(INIT_CYCLES),
+        settings: Some(CanisterSettings {
+            controllers: Some(vec![default_identity, canister_id]),
+            ..CanisterSettings::default()
+        }),
+        placement: Some(CreateCanisterPlacement::CanisterId(id)),
+    };
+    pic.create_canister_with_params(Some(default_identity), archive_params(archive_token_canister_id)).unwrap();
     pic.install_canister(archive_token_canister_id, ARCHIVE_TOKEN_WASM_MODULE.to_vec(), encode_one(Some(archive_token::InitArgs::V1(archive_token::InitArgV1{ maintainers: Some(vec![default_identity]), block_offset: None, host_canister_id: Some(canister_id), max_memory_size_bytes: None }))).unwrap(), Some(default_identity));
     #[allow(unused)] let archive_token = archive_token::PocketedCanisterId::new(archive_token_canister_id, &pic);
 
-    pic.create_canister_with_id(Some(default_identity), Some(CanisterSettings { controllers: Some(vec![default_identity, canister_id]), ..CanisterSettings::default() }), archive_swap_canister_id).unwrap();
-    pic.add_cycles(archive_swap_canister_id, INIT_CYCLES);
+    pic.create_canister_with_params(Some(default_identity), archive_params(archive_swap_canister_id)).unwrap();
     pic.install_canister(archive_swap_canister_id, ARCHIVE_SWAP_WASM_MODULE.to_vec(), encode_one(Some(archive_swap::InitArgs::V1(archive_swap::InitArgV1{ maintainers: None, block_offset: None, host_canister_id: Some(canister_id), max_memory_size_bytes: None }))).unwrap(), Some(default_identity));
     #[allow(unused)] let archive_swap = archive_swap::PocketedCanisterId::new(archive_swap_canister_id, &pic);
 
