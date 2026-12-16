@@ -31,16 +31,15 @@ impl CheckArgs for TokenPairSwapWithDepositAndWithdrawArgs {
         let deposit_args: TokenDepositArgs = self.into();
         deposit_args.check_args()?;
 
+        // Reject an invalid withdrawal fee before accepting the deposit.
+        let token = crate::business::token::ledger_token(self.path[self.path.len() - 1].token.1)?;
+        crate::business::token::check_ledger_fee(&token, self.withdraw_fee.as_ref())?;
+
         let swap_args: TokenPairSwapExactTokensForTokensArgs = self.into();
         let (.., (amounts, _)) =
             super::pay_exact::check_pay_exact(&swap_args, Some(deposit_args.deposit_amount_without_fee.clone()))?;
         let got = amounts[amounts.len() - 1].clone();
 
-        // get token fee
-        let token = self.path[self.path.len() - 1].token.1;
-        // ! must be token, can not be dummy lp token
-        let token = with_state(|s| s.business_tokens_query().get(&token).map(|t| t.clone().into_owned()))
-            .ok_or(BusinessError::NotSupportedToken(token))?;
         ic_cdk::println!(
             "token:[{}], fee:{}",
             token.canister_id.to_string(),

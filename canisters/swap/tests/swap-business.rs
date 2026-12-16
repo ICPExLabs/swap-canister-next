@@ -482,6 +482,7 @@ fn test_swap_business_apis() {
     assert_pool_balances_cover_reserves(&default);
 
     // 🚩 2.6 business pair swap with deposit and withdraw
+    assert_ledger_prechecks(&default, token_sns_icx_canister_id, token_ck_usdt_canister_id);
     assert!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(20_000_000_000_000), amount_out_min: nat(20_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap_err().reject_message.contains("INSUFFICIENT_OUTPUT_AMOUNT: 197_898_643_127")); // 👁︎
     assert!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(2_000_000_000), amount_out_min: nat(20_000_000_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap_err().reject_message.contains("INSUFFICIENT_OUTPUT_AMOUNT: 32_448_070_642")); // 👁︎
     assert_eq!(default.pair_swap_with_deposit_and_withdraw(TokenPairSwapWithDepositAndWithdrawArgs { from: account(default_identity), deposit_amount_without_fee: nat(20_000_000_000_000), amount_out_min: nat(20_000_000), path: vec![SwapTokenPair { token: (token_sns_icx_canister_id, token_ck_usdt_canister_id), amm: "swap_v2_1%".to_string() }], to: account(default_identity), created: None, memo: None, deadline: None, withdraw_fee: None, deposit_fee: None }).unwrap().0, TokenChangedResult::Err(BusinessError::TransferFromError(TransferFromError::InsufficientAllowance{ allowance: nat(79_999_900_000) }))); // 👁︎
@@ -701,6 +702,116 @@ fn test_swap_business_apis() {
     assert_eq!(success.amounts.len(), 3);
     assert_eq!(default.token_balance_by(token_ck_eth_canister_id, to).unwrap(), before + success.amounts[2].clone());
     assert_pool_balances_cover_reserves(&default);
+}
+
+fn assert_ledger_prechecks(service: &swap::Service<'_>, input: Principal, output: Principal) {
+    use swap::*;
+
+    let account = Account {
+        owner: service.sender,
+        subaccount: None,
+    };
+    let balances = || {
+        let mut balances = service.tokens_balance_of(account.clone()).unwrap();
+        balances.sort_by_key(|(id, _)| *id);
+        balances
+    };
+    let before = balances();
+    let pools = service.pairs_query_raw().unwrap();
+    let traces = service.request_trace_index_get().unwrap();
+    let input_fee = service.token_query(input).unwrap().unwrap().fee;
+    let output_fee = service.token_query(output).unwrap().unwrap().fee;
+    let withdraw = |token, fee| TokenWithdrawArgs {
+        token,
+        from: account.clone(),
+        to: account.clone(),
+        withdraw_amount_without_fee: 1_000_000u64.into(),
+        fee,
+        memo: None,
+        created: None,
+    };
+    // The lock helper checks the retry limit on entry. Reaching it would trap
+    // instead of returning the expected validation error.
+    let invalid_retries = Some(10);
+    let reject_before_lock = |invalid: TokenWithdrawArgs, error: BusinessError| {
+        assert_eq!(
+            service.token_withdraw(invalid.clone(), invalid_retries).unwrap(),
+            TokenChangedResult::Err(error.clone())
+        );
+        let batch = TokenWithdrawManyArgs {
+            args: vec![withdraw(output, Some(output_fee.clone())), invalid],
+        };
+        assert_eq!(
+            service.token_withdraw_many(batch, invalid_retries).unwrap(),
+            ManyTokenChangedResult::Err(error)
+        );
+    };
+
+    let balance = service.token_balance_of(input, account.clone()).unwrap();
+    let mut exact = withdraw(input, Some(input_fee.clone()));
+    exact.withdraw_amount_without_fee = balance.clone() - input_fee.clone();
+    assert!(
+        service
+            .token_withdraw(exact.clone(), invalid_retries)
+            .unwrap_err()
+            .reject_message
+            .contains("Too many retries")
+    );
+    for fee in [None, Some(input_fee.clone())] {
+        // The balance covers the withdrawal, but falls one unit short of the total.
+        let mut short = withdraw(input, fee);
+        short.withdraw_amount_without_fee = exact.withdraw_amount_without_fee.clone() + 1u64;
+        reject_before_lock(
+            short,
+            BusinessError::InsufficientBalance {
+                token: input,
+                balance: balance.clone(),
+            },
+        );
+    }
+
+    for fee in [0u64, 1] {
+        let bad_fee = Some(Nat::from(fee));
+        let error = BusinessError::BadTransferFee {
+            expected_fee: input_fee.clone(),
+        };
+        reject_before_lock(withdraw(input, bad_fee.clone()), error);
+
+        // Both entry points must reject an invalid withdrawal fee before the deposit.
+        let args = TokenPairSwapWithDepositAndWithdrawArgs {
+            from: account.clone(),
+            to: account.clone(),
+            deposit_amount_without_fee: 200_000_000u64.into(),
+            amount_out_min: 20_000_000u64.into(),
+            path: vec![SwapTokenPair {
+                token: (input, output),
+                amm: "swap_v2_1%".into(),
+            }],
+            deposit_fee: Some(input_fee.clone()),
+            withdraw_fee: bad_fee,
+            deadline: None,
+            memo: None,
+            created: None,
+        };
+        let rejected = (
+            TokenChangedResult::Err(BusinessError::BadTransferFee {
+                expected_fee: output_fee.clone(),
+            }),
+            None,
+            None,
+        );
+        assert_eq!(
+            service.pair_swap_with_deposit_and_withdraw(args.clone()).unwrap(),
+            rejected
+        );
+        assert_eq!(
+            service.pair_swap_with_deposit_and_withdraw_async(args).unwrap(),
+            rejected
+        );
+    }
+    assert_eq!(balances(), before);
+    assert_eq!(service.pairs_query_raw().unwrap(), pools);
+    assert_eq!(service.request_trace_index_get().unwrap(), traces);
 }
 
 fn assert_pool_balances_cover_reserves(service: &swap::Service<'_>) {

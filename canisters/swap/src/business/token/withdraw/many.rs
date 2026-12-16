@@ -11,7 +11,7 @@ use crate::types::*;
 // withdraw many
 
 impl CheckArgs for TokenWithdrawManyArgs {
-    type Result = Vec<(TimestampNanos, SelfCanister, Caller, TokenInfo)>;
+    type Result = Vec<(TimestampNanos, SelfCanister, Caller, Nat)>;
     fn check_args(&self) -> Result<Self::Result, BusinessError> {
         // ! refuse all action about frozen token
         for a in &self.args {
@@ -80,18 +80,17 @@ pub async fn inner_token_withdraw_many(
             .args
             .into_iter()
             .zip(list.into_iter())
-            .map(|(args, (now, _self_canister, caller, token))| async move {
+            .map(|(args, (now, _self_canister, caller, fee))| async move {
                 // * 4. do business
                 {
                     let service_icrc2 = crate::services::icrc2::Service(args.token);
 
                     // ? 1. transfer token to user
-                    let fee = args.fee.unwrap_or(token.fee.clone());
                     let transfer_arg = crate::services::icrc2::TransferArg {
                         from_subaccount: None,
                         to: args.to,
                         amount: args.withdraw_amount_without_fee.clone(),
-                        fee: Some(fee.clone()), // withdraw action should care fee
+                        fee: Some(fee.clone()),
                         memo: None,
                         created_at_time: None,
                     };
@@ -100,7 +99,7 @@ pub async fn inner_token_withdraw_many(
                         args.token.to_string(),
                         display_account(&transfer_arg.to),
                         transfer_arg.amount.to_string(),
-                        token.fee.to_string()
+                        fee
                     );
                     let height = service_icrc2.icrc_1_transfer(transfer_arg).await??;
 
