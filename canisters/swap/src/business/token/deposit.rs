@@ -10,15 +10,12 @@ use crate::types::*;
 
 // deposit
 impl CheckArgs for TokenDepositArgs {
-    type Result = (TimestampNanos, SelfCanister, Caller);
+    type Result = (TimestampNanos, SelfCanister, Caller, Nat);
     fn check_args(&self) -> Result<Self::Result, BusinessError> {
         // ! refuse all action about frozen token
         with_state(|s| s.business_token_alive(&self.token))?;
 
-        // ! must be token, can not be dummy LP token
-        if !with_state(|s| s.business_tokens_query().contains_key(&self.token)) {
-            return Err(BusinessError::NotSupportedToken(self.token));
-        }
+        let token = super::ledger_token(self.token)?;
 
         // check owner
         let (self_canister, caller) = check_caller(&self.from.owner)?;
@@ -29,10 +26,12 @@ impl CheckArgs for TokenDepositArgs {
             "to account can not be swap canister"
         );
 
+        super::check_ledger_fee(&token, self.fee.as_ref())?;
+
         // check meta
         let now = check_meta(&self.memo, &self.created)?;
 
-        Ok((now, self_canister, caller))
+        Ok((now, self_canister, caller, token.fee))
     }
 }
 
@@ -48,7 +47,7 @@ pub async fn inner_token_deposit(
     push: bool,
 ) -> Result<candid::Nat, BusinessError> {
     // 1. check args
-    let (now, self_canister, caller) = args.check_args()?;
+    let (now, self_canister, caller, fee) = args.check_args()?;
 
     // 2. some value
     let fee_tokens = vec![];
@@ -82,16 +81,17 @@ pub async fn inner_token_deposit(
                 spender_subaccount: None, // approve subaccount
                 to: self_account,         // * to self
                 amount: args.deposit_amount_without_fee.clone(),
-                fee: args.fee, // deposit action doesn't care fee
+                fee: Some(fee.clone()),
                 memo: None,
                 created_at_time: None,
             };
             ic_cdk::println!(
-                "*CallIcrc2TransferFrom* `token:[{}], from:({}), to:({}), amount:{}, fee:0`",
+                "*CallIcrc2TransferFrom* `token:[{}], from:({}), to:({}), amount:{}, fee:{}`",
                 args.token.to_string(),
                 display_account(&transfer_from_arg.from),
                 display_account(&transfer_from_arg.to),
                 transfer_from_arg.amount.to_string(),
+                fee,
             );
             let height = service_icrc2.icrc_2_transfer_from(transfer_from_arg).await??;
 

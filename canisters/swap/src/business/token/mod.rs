@@ -14,7 +14,7 @@ pub mod withdraw;
 
 mod transfer;
 
-// Withdrawals always use the configured positive fee.
+// Deposits and withdrawals always use the configured positive fee.
 pub(super) fn check_ledger_fee(token: &TokenInfo, requested: Option<&Nat>) -> Result<(), BusinessError> {
     if token.fee == *::common::utils::math::ZERO {
         return Err(BusinessError::invalid_transfer_fee(

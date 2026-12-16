@@ -775,39 +775,55 @@ fn assert_ledger_prechecks(service: &swap::Service<'_>, input: Principal, output
         let error = BusinessError::BadTransferFee {
             expected_fee: input_fee.clone(),
         };
-        reject_before_lock(withdraw(input, bad_fee.clone()), error);
-
-        // Both entry points must reject an invalid withdrawal fee before the deposit.
-        let args = TokenPairSwapWithDepositAndWithdrawArgs {
+        let deposit = TokenDepositArgs {
+            token: input,
             from: account.clone(),
             to: account.clone(),
-            deposit_amount_without_fee: 200_000_000u64.into(),
-            amount_out_min: 20_000_000u64.into(),
-            path: vec![SwapTokenPair {
-                token: (input, output),
-                amm: "swap_v2_1%".into(),
-            }],
-            deposit_fee: Some(input_fee.clone()),
-            withdraw_fee: bad_fee,
-            deadline: None,
+            deposit_amount_without_fee: 1_000_000u64.into(),
+            fee: bad_fee.clone(),
             memo: None,
             created: None,
         };
-        let rejected = (
-            TokenChangedResult::Err(BusinessError::BadTransferFee {
-                expected_fee: output_fee.clone(),
-            }),
-            None,
-            None,
-        );
         assert_eq!(
-            service.pair_swap_with_deposit_and_withdraw(args.clone()).unwrap(),
-            rejected
+            service.token_deposit(deposit, None).unwrap(),
+            TokenChangedResult::Err(error.clone())
         );
-        assert_eq!(
-            service.pair_swap_with_deposit_and_withdraw_async(args).unwrap(),
-            rejected
-        );
+        reject_before_lock(withdraw(input, bad_fee.clone()), error);
+
+        // Both entry points must reject either invalid fee before the deposit.
+        for (deposit_fee, withdraw_fee, expected_fee) in [
+            (bad_fee.clone(), None, input_fee.clone()),
+            (Some(input_fee.clone()), bad_fee, output_fee.clone()),
+        ] {
+            let args = TokenPairSwapWithDepositAndWithdrawArgs {
+                from: account.clone(),
+                to: account.clone(),
+                deposit_amount_without_fee: 200_000_000u64.into(),
+                amount_out_min: 20_000_000u64.into(),
+                path: vec![SwapTokenPair {
+                    token: (input, output),
+                    amm: "swap_v2_1%".into(),
+                }],
+                deposit_fee,
+                withdraw_fee,
+                deadline: None,
+                memo: None,
+                created: None,
+            };
+            let rejected = (
+                TokenChangedResult::Err(BusinessError::BadTransferFee { expected_fee }),
+                None,
+                None,
+            );
+            assert_eq!(
+                service.pair_swap_with_deposit_and_withdraw(args.clone()).unwrap(),
+                rejected
+            );
+            assert_eq!(
+                service.pair_swap_with_deposit_and_withdraw_async(args).unwrap(),
+                rejected
+            );
+        }
     }
     assert_eq!(balances(), before);
     assert_eq!(service.pairs_query_raw().unwrap(), pools);
